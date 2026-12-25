@@ -69,10 +69,12 @@ for t in georgia_part_d/tests/check_e*.py; do python "$t"; done
 
 ## What is not included
 
-- **xBD imagery and labels.** Download xBD from the [xView2 site](https://xview2.org/) under its own terms. `nancy_part_a/` builds the crops and tables from the raw download, and `georgia_part_d/demo/fetch_scenes.py` fetches the few test scenes the demo shows.
+- **xBD imagery and labels.** xBD is distributed under CC BY-NC-SA 4.0 (non-commercial, share-alike, attribution required). Download it from the [xView2 site](https://xview2.org/) under those terms. `nancy_part_a/` builds the crops and tables from the raw download, and `georgia_part_d/demo/fetch_scenes.py` fetches the few test scenes the demo shows.
 - **Per-building prediction files and model weights.** They are large and contain xBD labels. The aggregate results in `georgia_part_d/results/` and `georgia_part_d/DINOv2_E2/results/` are included.
 - **Cluster paths.** The original scripts ran on NYU's HPC cluster; personal paths are replaced with `/scratch/<netid>/`.
 
 ## Acknowledgements
 
 Thanks to Professor Saining Xie and the CSCI-GA 2271 course staff, and to NYU High Performance Computing for compute. xBD: Gupta et al., *xBD: A Dataset for Assessing Building Damage from Satellite Imagery*, CVPR Workshops 2019.
+
+The satellite imagery in `report/figures/` (`fig_errors.png`, `fig_data.pdf`) is adapted from xBD (Gupta et al., 2019; imagery from the Maxar Open Data Program) and, like xBD, is licensed under [CC BY-NC-SA 4.0](https://creativecommons.org/licenses/by-nc-sa/4.0/).
