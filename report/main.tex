@@ -1,0 +1,701 @@
+\documentclass{article}
+
+% CSCI-GA 2271 Computer Vision (Fall 2026) -- final project report (draft).
+% Compile: pdflatex main && bibtex main && pdflatex main && pdflatex main
+
+\usepackage[preprint]{neurips_2023}
+
+\usepackage[utf8]{inputenc} % allow utf-8 input
+\usepackage[T1]{fontenc}    % use 8-bit T1 fonts
+\usepackage{hyperref}       % hyperlinks
+\usepackage{url}            % simple URL typesetting
+\usepackage{booktabs}       % professional-quality tables
+\usepackage{amsfonts}       % blackboard math symbols
+\usepackage{amsmath}
+\usepackage{nicefrac}       % compact symbols for 1/2, etc.
+\usepackage{microtype}      % microtypography
+\usepackage{xcolor}         % colors
+\usepackage{graphicx}
+\usepackage{enumitem}
+\usepackage{listings}
+\renewcommand{\ttdefault}{lmtt} % Type 1 typewriter font (template requires Type 1 / embedded fonts)
+
+\lstset{basicstyle=\ttfamily\footnotesize, breaklines=true, columns=fullflexible,
+        frame=single, rulecolor=\color{gray!60}, xleftmargin=2pt, xrightmargin=2pt}
+
+\title{Do Building-Damage Models Transfer to Unseen Disaster Types?\\
+Scratch-Trained vs.\ Pretrained Models on xBD}
+
+% Authors in alphabetical order by last name (template rule).
+\author{%
+  Kyle Bender\\
+  \And
+  Georgia Dawahare\\
+  \And
+  Nancy Hu\\
+  \And
+  Qian Tang\\
+}
+
+\begin{document}
+
+\maketitle
+
+\begin{abstract}
+  Building-damage models are usually tested on images from the same disasters they were
+  trained on. We ask whether they still work on a disaster type left out of training, and
+  whether their confidence points at their own mistakes. On xBD, we compare a Siamese CNN
+  trained from scratch, a pretrained DINOv2 encoder with a trained classification head,
+  and a zero-shot vision-language model on the same building crops. On the official
+  test set the CNN and DINOv2 tie
+  (macro-F1 0.750 and 0.753) and share most of their errors, which concentrate in three
+  hurricanes. Leaving a disaster type out of training lowers macro-F1 on its test buildings
+  by 0.029 to 0.299, depending on the type, while scores on the other types do not
+  change; on wildfire the two models lose similar amounts. Sending the least-confident
+  20\% of buildings to human review catches 62--65\% of the trained models' errors, and
+  70\% for a CNN on a disaster type it never saw, whereas the zero-shot model's confidence
+  is no better than random. Most remaining errors concern whether a building is damaged,
+  not how badly.
+\end{abstract}
+
+% ===========================================================================
+\section{Introduction}
+\label{sec:intro}
+
+After a hurricane, wildfire or earthquake, response teams need to know quickly which
+buildings are damaged and how badly. Ground surveys are slow and dangerous, so
+damage is increasingly mapped from satellite images taken before and after the event.
+The xBD dataset \citep{gupta2019xbd}, released with the xView2 challenge, made this a
+standard computer-vision task: given a before image and an after image of the same
+place, rate every building on a four-level scale from \emph{no damage} to
+\emph{destroyed}.
+
+Most results on xBD are reported on its official test set, which comes from the same
+disasters as the training set \citep{benson2020ood}. A deployed model must instead
+handle the next disaster, which may be of a type it has never seen, and a wrong ``no
+damage'' can send a rescue team past a collapsed house. We therefore ask two questions:
+\begin{enumerate}[leftmargin=*,itemsep=1pt,topsep=2pt]
+  \item \textbf{Transfer.} Do damage models still work on a disaster type that was left
+        out of training, and how large is the drop?
+  \item \textbf{Knowing when unsure.} Does a model's confidence point at its own
+        mistakes, so that its least-sure buildings could be routed to human assessors
+        while the rest are handled automatically?
+\end{enumerate}
+
+To answer them, we compare models that differ in how much task-specific training
+they receive: a Siamese CNN trained from scratch, a pretrained DINOv2 encoder
+\citep{oquab2024dinov2} with a trained classification head, and a zero-shot
+vision-language model (VLM) as a training-free reference. All models see the same
+before/after crops and are scored with the same code on the same test buildings.
+
+Our contributions are:
+\begin{itemize}[leftmargin=*,itemsep=1pt,topsep=2pt]
+  \item A leave-one-disaster-type-out evaluation that scores each model with and without a
+        disaster type on the same test buildings, separating the effect of missing training
+        data from that of a class mix on which macro-F1 is lower to begin with
+        (Section~\ref{sec:e2}).
+  \item An evaluation of whether sending the least-confident buildings to human review
+        catches the models' errors, including on a held-out disaster type
+        (Section~\ref{sec:e3}).
+  \item A comparison of a scratch-trained and a pretrained model on identical inputs,
+        with scene-level confidence intervals and a breakdown of the errors they make
+        (Sections~\ref{sec:e1} and~\ref{sec:e4}).
+\end{itemize}
+
+% ===========================================================================
+\section{Related work}
+\label{sec:related}
+
+Building damage assessment from satellite imagery is commonly studied on xBD
+\citep{gupta2019xbd}, the dataset released with the xView2 challenge. It pairs pre- and
+post-disaster images from 19 disasters with building polygons and a four-level damage
+scale (no damage, minor, major, destroyed), and it is distributed in train, test, holdout
+and supplementary \texttt{tier3} folders, which we use as our splits
+(Section~\ref{sec:data}). The xView2 challenge also scored building localization; we
+take the annotated outlines as given and only classify damage.
+
+\paragraph{Transfer to new disasters.} \citet{valentijn2020multihazard} found that a CNN's
+performance on an xBD disaster left out of training varies strongly with the disaster.
+\citet{benson2020ood} found a substantial drop on held-out disasters for two-stream
+ResNet50 and Dual-HRNet models, and that official-test performance did not predict it.
+We hold out whole disaster types instead of single events, and compare a scratch-trained
+with a pretrained model.
+
+\paragraph{Pretrained encoders and VLMs.} DINOv2 \citep{oquab2024dinov2} learns
+general-purpose image features by self-supervision; \citet{siva2026vit} report that
+DINOv2-small reaches macro-F1 competitive with earlier CNN baselines on xBD. Vision-language
+models such as Qwen2.5-VL \citep{bai2025qwen25vl} accept several images with a text
+instruction, so a damage rating can be requested without task-specific training; we use
+one as a training-free reference.
+
+\paragraph{Knowing when unsure.} Selective classification lets a model abstain on inputs
+it is unsure about \citep{geifman2017selective}; the largest softmax probability is the
+standard confidence score for this \citep{hendrycks2017baseline}, and the area under the
+risk--coverage curve summarizes how well it ranks errors \citep{geifman2019biasreduced}.
+We apply it to route uncertain buildings to human assessors.
+
+% ===========================================================================
+\section{Data}
+\label{sec:data}
+
+\subsection{Source}
+We use xBD \citep{gupta2019xbd} from the public Hugging Face mirror
+\texttt{Dhruv-18123/xView2} (pinned revision \texttt{06007a0}). It contains 11,034
+before/after RGB image pairs of size $1024\times1024$ from 19 named disasters, which we
+group into seven disaster types: earthquake, flood, hurricane, tornado,
+tsunami, volcano and wildfire. Each building is
+given as a polygon outline with a damage label in the after image and a matching outline
+in the before image.
+
+\subsection{Building records and eligibility}
+We turn every annotated building into one row, giving 425,368 building records
+from 7,176 scene pairs. No row is deleted. Instead a Boolean column,
+\texttt{usable\_for\_training}, marks the rows used for training \emph{and} for scoring.
+A row is usable only if (i) its label is one of the four damage levels, (ii) a matching
+before-disaster outline exists, (iii) both images are available, and (iv) the outline
+passes geometry checks and overlaps the image. This leaves 411,357 usable
+buildings. All 14,011 excluded rows fail for the same reason: no usable damage label
+(``un-classified'' in xBD). The usable counts per class are 313,033 no damage, 36,860
+minor, 29,904 major and 31,560 destroyed, exactly the numbers reported for xBD
+\citep{gupta2019xbd}, which is consistent with no building being lost or counted twice.
+
+Three conditions are flagged but kept, because removing them would change the test set.
+Among usable buildings, 39,164 touch the image edge, 593 are very small (area below 16
+pixels or a side below 4), and 74 had self-crossing outlines that were repaired. Every original source field is preserved in a
+66-column table; a 12-column ``slim'' table with the same rows is what the models read.
+
+\subsection{Splits}
+We keep the official xBD split instead of splitting buildings at random, so buildings
+from one scene never appear in two splits: the \texttt{train} and \texttt{tier3} folders
+form our training set, the official \texttt{test} folder is our validation set, and the
+official \texttt{hold} folder is our test set (Table~\ref{tab:splits}). Two properties of
+this split matter for the experiments. First, the data are imbalanced: 76\% of usable
+buildings are undamaged, so a model that always answers ``no damage'' already reaches
+71.5\% test accuracy. Second, the nine \texttt{tier3} events appear only in training
+(Table~\ref{tab:perils}). Tornadoes therefore never occur in validation or test, and
+the test buildings of earthquake, flood, tsunami and volcano each come from a single
+event (volcano: 101 buildings). The test set also covers the same ten events as the
+training set, so it measures performance on new scenes, not on new disasters.
+
+\begin{table}[t]
+  \caption{Usable buildings by split and damage level.}
+  \label{tab:splits}
+  \centering
+  \small
+  \begin{tabular}{lrrrrr}
+    \toprule
+    Split (xBD source folder) & No damage & Minor & Major & Destroyed & Total \\
+    \midrule
+    Train (\texttt{train} + \texttt{tier3}) & 233,635 & 25,724 & 21,449 & 23,562 & 304,370 \\
+    Validation (\texttt{test})              &  41,427 &  4,798 &  3,850 &  3,775 &  53,850 \\
+    Test (\texttt{hold})                    &  37,971 &  6,338 &  4,605 &  4,223 &  53,137 \\
+    \midrule
+    Total                                    & 313,033 & 36,860 & 29,904 & 31,560 & 411,357 \\
+    Share                                    & 76.1\%  &  9.0\% &  7.3\% &  7.7\% &         \\
+    \bottomrule
+  \end{tabular}
+\end{table}
+
+\begin{table}[t]
+  \caption{Usable buildings by disaster type and split. Tornado events appear only in training.}
+  \label{tab:perils}
+  \centering
+  \small
+  \begin{tabular}{lrrrr}
+    \toprule
+    Disaster type & Train & Validation & Test & Total \\
+    \midrule
+    Earthquake & 32,196 & 11,400 &  7,766 &  51,362 \\
+    Flood      & 50,053 &  2,391 &  2,561 &  55,005 \\
+    Hurricane  & 64,454 & 19,299 & 22,107 & 105,860 \\
+    Tornado    & 51,166 &      0 &      0 &  51,166 \\
+    Tsunami    & 45,350 & 12,414 & 11,771 &  69,535 \\
+    Volcano    &  3,538 &     30 &    101 &   3,669 \\
+    Wildfire   & 57,613 &  8,316 &  8,831 &  74,760 \\
+    \bottomrule
+  \end{tabular}
+\end{table}
+
+\subsection{Building crops}
+Each model receives one pair of $224\times224$ RGB crops per building
+(Figure~\ref{fig:data}). Both dates are cut with the \emph{same} pixel box, centered on
+the before-disaster outline, with side length $1.5\times\max(w,h,16)$ pixels, where $w$
+and $h$ are the outline's width and height. This adds 25\% context on each side, and
+the 16-pixel floor stops the crop of a very small building from covering only a few
+pixels before it is enlarged. The box is then resized with bicubic interpolation. Using
+one box for both dates is safe because, in a spot check of real scene pairs, the before
+and after outlines of the same building differed by at most 1.5 pixels.
+% TODO (Nancy): source for the 1.5-pixel spot check and the 1 h 3 min runtime below; neither is recorded in the repo.
+
+\begin{figure}[t]
+  \centering
+  \includegraphics[width=\linewidth]{figures/fig_data.pdf}
+  \caption{From scenes to model inputs. (a) A Santa Rosa wildfire scene before and after
+  the fire, with each building outlined in the color of its damage label. (b) The model
+  input: one before/after crop pair per building, shown for one training example of each
+  damage level.}
+  \label{fig:data}
+\end{figure}
+
+\subsection{Processing and checks}
+The pipeline (download, extraction, building table, crops) runs as chained CPU jobs on
+NYU's HPC cluster; the full preparation took 1~hour 3~minutes. The crop settings are
+saved before the first crop is cut, and a rerun with different settings refuses to
+reuse old crops. Each existing crop is also checked before reuse, so an interrupted job
+can resume safely. Besides the class-count match above, we checked that the full and
+slim tables agree value by value, and opened 150 randomly chosen usable crop pairs, none
+unreadable. A development sample of 2,490 buildings (at most 40 per split, disaster type
+and damage level; seed 2271) is provided for quick debugging, and a shared PyTorch loader
+applies the eligibility filter and the label order automatically.
+
+% ===========================================================================
+\section{Methods}
+\label{sec:methods}
+
+\subsection{Siamese CNN}
+\label{sec:cnn}
+
+A Siamese convolutional neural network (CNN) \citep{bromley1993siamese} was selected because the xBD dataset provides paired pre- and post-disaster satellite imagery of the same buildings. Rather than classifying damage from the post-disaster image alone, the Siamese architecture learns to compare the structural features of each building before and after a disaster. Both images pass through a shared encoder of four convolutional blocks (two $3\times3$ convolutions with batch normalization and ReLU, then $2\times2$ max pooling), followed by global average pooling, producing two 256-dimensional feature vectors. The vectors and their absolute element-wise difference are concatenated and passed through a classifier (a 256-unit hidden layer with dropout 0.3) that predicts one of the four damage classes; the network has 1.37\,M parameters. It was trained from scratch on $224\times224$ RGB crops normalized to $[-1,1]$, with the same random flips and $90^\circ$ rotations applied to both images of a pair. Training used AdamW \citep{loshchilov2019adamw} with learning rate $10^{-3}$, weight decay $10^{-4}$, batch size 16 and gradient clipping at norm 5, and a weighted cross-entropy loss with inverse-square-root class-frequency weights to account for the large number of undamaged buildings. The learning rate was halved when validation macro-F1 did not improve for three epochs, and training stopped after eight epochs without improvement (at most 40).
+
+Training stopped after 30 epochs (Figure~\ref{fig:siamese_training_curves}). Training loss fell from 0.92 to 0.45 and validation loss from 0.79 to 0.50; the training and validation curves stay close, so the model did not overfit noticeably. We use the checkpoint with the highest validation macro-F1, 0.754 at epoch 22 (validation accuracy 88.4\%). Test results are in Section~\ref{sec:results}. The wildfire-held-out CNN (Section~\ref{sec:e2}) was trained with the same settings; it stopped after 37 epochs, with its best checkpoint at epoch 29.
+
+\begin{figure}[htbp]
+    \centering
+    \includegraphics[width=\linewidth]{siamese_training_curves.pdf}
+    \caption{Training and validation loss, accuracy, and macro-F1 for the Siamese CNN across 30 epochs. The dashed line marks epoch 22, the checkpoint selected by the highest validation macro-F1.}
+    \label{fig:siamese_training_curves}
+\end{figure}
+
+\subsection{DINOv2}
+\label{sec:dino}
+% Head width 256: part_c_dinov2/model.py default (the shared draft says 25-unit). Second paragraph is Qian's.
+The second model uses a pretrained DINOv2 ViT-B/14 encoder (\texttt{facebook/dinov2-base})
+\citep{oquab2024dinov2} in the same Siamese arrangement as the CNN: both crops pass through
+the shared encoder, and the class tokens of the before and after images (768 values each)
+are concatenated with their absolute difference. A head of layer normalization, a
+256-unit hidden layer with GELU and dropout 0.1, and a linear layer predicts the four
+classes. Training uses AdamW (head learning rate $10^{-3}$, weight decay $10^{-4}$), the
+same inverse-square-root class weights and random flips applied to both images, and keeps
+the checkpoint with the best validation macro-F1.
+
+Crops are scaled to $[0,1]$ and normalized with the ImageNet channel means
+$(0.485, 0.456, 0.406)$ and standard deviations $(0.229, 0.224, 0.225)$. For the model
+trained on all disaster types, the selected checkpoint is epoch 2. Encoder layers are
+fine-tuned from the pretrained weights with a learning rate set separately from the
+head's, and training stops early when validation macro-F1 stops improving.
+
+\subsection{Zero-shot vision-language model}
+\label{sec:vlm}
+As a training-free reference, we use Qwen2.5-VL-3B-Instruct \citep{bai2025qwen25vl}
+without any fine-tuning. For each building it receives the before and after crops and a
+short prompt that defines the four damage levels as answer options (Appendix~\ref{app:prompt}); the option with the
+highest next-token score is the prediction. The prompt was chosen on 500 validation
+buildings and then fixed before a single run on the test set.
+
+\subsection{Metrics}
+\label{sec:metrics}
+All experiments are scored from saved per-building predictions by the same evaluation
+code. Because 76\% of buildings are undamaged, our main metric is macro-F1, the
+unweighted mean of the per-class F1 scores over the classes present among the buildings
+scored; we also report accuracy and the score of always predicting ``no damage''. Since
+we classify given outlines, our scores are not comparable to xView2 challenge scores.
+Buildings in one scene share imaging conditions and damage, so 95\% confidence intervals
+come from a percentile bootstrap over scenes (2,000 resamples, seed 2271), with all models
+scored on the same resamples so that differences are paired. The intervals cover
+test-set sampling, not variation between training runs, and are not corrected for
+multiple comparisons.
+
+% ===========================================================================
+\section{Results}
+\label{sec:results}
+
+\subsection{E1: architecture comparison}
+\label{sec:e1}
+We score all models on the 53,137 buildings (751 scenes) of the official test split;
+the CNN and DINOv2 were trained on all disaster types (Table~\ref{tab:e1}).
+
+\begin{table}[t]
+  \caption{E1: per-class F1, macro-F1 and accuracy on the 53,137 test buildings.
+  Brackets: 95\% scene-bootstrap intervals. ``Always no damage'' predicts the majority
+  class for every building.}
+  \label{tab:e1}
+  \centering
+  \small
+  \setlength{\tabcolsep}{4pt}
+  \begin{tabular}{lcccccc}
+    \toprule
+    & \multicolumn{4}{c}{F1} & & \\
+    \cmidrule(lr){2-5}
+    Model & No damage & Minor & Major & Destroyed & Macro-F1 [95\% CI] & Accuracy (\%) \\
+    \midrule
+    Always no damage & 0.834 & 0.000 & 0.000 & 0.000 & 0.208 [0.199, 0.216] & 71.5 \\
+    Zero-shot VLM    & 0.800 & 0.002 & 0.010 & 0.055 & 0.217 [0.208, 0.224] & 65.5 \\
+    Siamese CNN      & 0.932 & 0.641 & 0.640 & 0.787 & 0.750 [0.714, 0.777] & 86.0 \\
+    DINOv2           & 0.935 & 0.632 & 0.645 & 0.800 & 0.753 [0.722, 0.777] & 86.4 \\
+    \bottomrule
+  \end{tabular}
+\end{table}
+
+\paragraph{CNN and DINOv2 perform the same.} DINOv2 scores 0.753 macro-F1 and the CNN
+0.750 (paired difference $+0.003$, 95\% CI $[-0.004, 0.012]$), and every per-class
+interval contains zero (largest difference: destroyed, $+0.014$, $[-0.002, 0.030]$). On
+this test set, self-supervised pretraining gave no advantage over a small network
+trained from scratch. Both models are weakest on minor and major damage (F1 about 0.64;
+Section~\ref{sec:e4}). The zero-shot VLM scores barely above always predicting ``no
+damage'': it predicts ``no damage'' for 91\% of buildings and almost never minor or major
+damage, so it serves only as a lower reference point for the trained models.
+
+\paragraph{They make the same mistakes.} The models agree on 90.0\% of buildings, and
+5,119 buildings are wrong for both: 69\% of the CNN's 7,456 errors and 71\% of DINOv2's
+7,223, with the same wrong class in 83\% of cases. An oracle picking whichever model is
+right would reach only 90.4\% accuracy. The errors are tied to buildings rather than to
+the architecture; Section~\ref{sec:errors} examines where they occur.
+
+\paragraph{Disaster type matters more than the model.} Per disaster type, the standard
+models' macro-F1 ranges from 0.33 (earthquake) to 0.70 (DINOv2 on tsunami), far more
+than the difference between the models; four types appear in the ``All types'' column of
+Table~\ref{tab:e2}. Much of this range reflects how many damaged buildings a type has:
+only 32 of the 7,766 earthquake test buildings are damaged. Paired by type, DINOv2 is
+ahead on tsunami ($+0.071$, $[0.047, 0.092]$), mainly through major damage (F1 0.290 vs.\
+0.127), and slightly on wildfire ($+0.026$, $[0.002, 0.056]$); the other types show no
+clear difference. With six uncorrected comparisons and a single tsunami event, we read
+these as differences on these events, not as evidence that DINOv2 suits a disaster type
+better.
+
+\subsection{E2: transfer to an unseen disaster type}
+\label{sec:e2}
+We retrain a model with all buildings of one disaster type removed
+from training and validation (the \emph{held-out} model) and compare it with the same
+architecture trained on all types (the \emph{standard} model). Both are scored on the
+same buildings, the official test buildings of the removed type. The \emph{matched drop}
+is the standard model's macro-F1 on them minus the held-out model's, so it isolates the
+effect of leaving that type out. We held out wildfire
+for both models and flood, hurricane and earthquake for DINOv2; a hurricane-held-out CNN
+run could not be completed in time. Tornado has no test buildings
+(Table~\ref{tab:perils}).
+
+\begin{table}[t]
+  \caption{Leave-one-disaster-type-out results on the official test buildings of the held-out
+  type. ``All types'' is the standard model; ``Held out'' was trained without that type.
+  Brackets: 95\% scene-bootstrap intervals for the change. Earthquake macro-F1 averages
+  three classes because its test buildings include no destroyed ones.}
+  \label{tab:e2}
+  \centering
+  \small
+  \setlength{\tabcolsep}{4pt}
+  \begin{tabular}{llrcccc}
+    \toprule
+    & & & \multicolumn{3}{c}{Macro-F1} & Accuracy (\%) \\
+    \cmidrule(lr){4-6} \cmidrule(lr){7-7}
+    Held-out type & Model & Buildings & All types & Held out & Drop [95\% CI] & All types $\to$ held out \\
+    \midrule
+    Wildfire   & CNN    &  8,831 & 0.478 & 0.435 & 0.043 [0.020, 0.075] & 96.4 $\to$ 86.5 \\
+    Wildfire   & DINOv2 &  8,831 & 0.504 & 0.471 & 0.033 [0.002, 0.072] & 96.4 $\to$ 82.9 \\
+    Hurricane  & DINOv2 & 22,107 & 0.666 & 0.367 & 0.299 [0.240, 0.348] & 72.4 $\to$ 51.6 \\
+    Flood      & DINOv2 &  2,561 & 0.546 & 0.404 & 0.142 [0.053, 0.193] & 96.0 $\to$ 91.9 \\
+    Earthquake & DINOv2 &  7,766 & 0.332 & 0.303 & 0.029 [0.007, 0.048] & 99.2 $\to$ 78.8 \\
+    \bottomrule
+  \end{tabular}
+\end{table}
+
+\paragraph{Results.} Leaving a disaster type out lowered macro-F1 on it in every run
+(Table~\ref{tab:e2}), by 0.029 (earthquake) to 0.299 (hurricane) for DINOv2. On
+wildfire, the CNN dropped by 0.043 and DINOv2 by 0.033 (paired difference, 95\% CI
+$[-0.026, 0.044]$). On the other types' test buildings the held-out models scored within
+0.005 macro-F1 of the standard models, so the loss is specific to the left-out type.
+
+\paragraph{What macro-F1 hides.} The wildfire test buildings include only 49 minor and
+47 major, on which both standard models already scored F1 near zero, so the loss shows
+in the destroyed class: its F1 fell from 0.932 to 0.726 (CNN) and from 0.936 to 0.845
+(DINOv2; difference between the drops, 95\% CI $[0.07, 0.19]$). On earthquake, accuracy
+fell from 99.2\% to 78.8\% as the held-out model marked 1,623 of 7,734 undamaged
+buildings as damaged, but only 32 buildings are damaged, so macro-F1 barely moved.
+Without hurricanes, DINOv2 labelled 79\% of minor and 78\% of major hurricane buildings
+undamaged; hurricanes supply 57\% and 62\% of the minor and major training examples, a
+likely cause that our runs do not test.
+
+\paragraph{Why not the full test set.} The held-out CNN scores 0.407 on all wildfire
+buildings against 0.750 for the standard CNN on the full test set, but the standard CNN
+itself scores only 0.478 on the wildfire test buildings (0.718 on the others), because
+wildfire damage is almost all ``no damage'' or ``destroyed''. The same problem affects
+the measured transfer, which is defined by our project as the held-out model's macro-F1 on
+the other disaster types minus its macro-F1 on the held-out type (0.309 for the CNN, 0.263
+for DINOv2). As in prior xBD studies,
+performance drops on left-out disasters \citep{benson2020ood} and the drop varies by
+disaster \citep{valentijn2020multihazard}.
+
+\subsection{E3: flagging unsure buildings}
+\label{sec:e3}
+Each model ranks the test buildings by confidence, the largest
+softmax probability \citep{hendrycks2017baseline,geifman2017selective}, with ties broken
+by building ID; the least-confident fraction goes to human review and the rest are
+scored. Ranking by the margin between the top two probabilities gave almost the same
+results (AURC within 0.0013). The area under the risk--coverage curve (AURC;
+\citealp{geifman2019biasreduced}) averages the error rate of the $c$ most confident
+buildings over all $c$: a random ranking scores about the error rate $r$, the best
+possible ranking $r + (1-r)\ln(1-r)$. Review fractions were fixed in advance, not tuned
+on validation data.
+
+\begin{table}[t]
+  \caption{E3: sending the least-confident 20\% of buildings to review. ``Errors
+  caught'' is the share of the model's errors among the reviewed buildings (random
+  review: 20\%). AURC: lower is better; a random ranking scores about the error rate.
+  Brackets: 95\% scene-bootstrap intervals.}
+  \label{tab:e3}
+  \centering
+  \small
+  \setlength{\tabcolsep}{3.5pt}
+  \begin{tabular}{lrcccccc}
+    \toprule
+    & & \multicolumn{2}{c}{Kept accuracy (\%)} & & \multicolumn{3}{c}{AURC} \\
+    \cmidrule(lr){3-4} \cmidrule(lr){6-8}
+    Model & Buildings & No review & 20\% reviewed & Errors caught & Model & Random & Best \\
+    \midrule
+    \multicolumn{8}{l}{\emph{All test buildings}} \\
+    Siamese CNN   & 53,137 & 86.0 & 93.3 [91.2, 95.2] & 62\% & 0.034 & 0.140 & 0.010 \\
+    DINOv2        & 53,137 & 86.4 & 94.0 [92.0, 95.8] & 65\% & 0.032 & 0.136 & 0.010 \\
+    Zero-shot VLM & 53,137 & 65.5 & 65.1 [60.4, 69.5] & 19\% & 0.312 & 0.345 & 0.068 \\
+    \midrule
+    \multicolumn{8}{l}{\emph{Wildfire test buildings}} \\
+    CNN, all types        & 8,831 & 96.4 & 99.4 [99.0, 99.7] & 87\% & 0.005 & 0.036 & 0.001 \\
+    CNN, without wildfire & 8,831 & 86.5 & 94.9 [92.1, 96.7] & 70\% & 0.034 & 0.135 & 0.010 \\
+    \bottomrule
+  \end{tabular}
+\end{table}
+
+\paragraph{Confidence finds most errors of the trained models.} Reviewing the
+least-confident 20\% catches 62\% of the CNN's errors and 65\% of DINOv2's, against 20\%
+for random review, and raises kept accuracy from 86.0\% to 93.3\% and from 86.4\% to
+94.0\% (95.6\% and 96.4\% at 30\%; Table~\ref{tab:e3}). Both AURCs lie far closer to the
+best ranking than to a random one, and the two models' intervals overlap at every
+review fraction. The VLM's confidence carries no information: its least-confident 20\%
+contain 19\% of its errors.
+
+\paragraph{Review falls mostly on damaged buildings.} At 20\% review the CNN sends 46\%
+of minor, 36\% of major and 24\% of destroyed buildings to review but only 13\% of
+undamaged ones, so 53\% of the reviewed buildings are damaged, against 28.5\% of the test
+set (DINOv2: 62\%). The kept set thus loses its minor and major buildings, which makes
+its macro-F1 peak and then fall as review grows, so we report accuracy.
+
+\paragraph{Confidence still works on an unseen type.} The CNN trained without wildfire
+still flags its own wildfire errors: 20\% review catches 70\% of them and raises
+accuracy from 86.5\% to 94.9\%, within 1.5 points of the standard model without review
+(96.4\%). The DINOv2 held-out predictions lack class probabilities, so we could not
+repeat this for DINOv2.
+
+\subsection{E4: damaged vs.\ undamaged}
+\label{sec:e4}
+For many response decisions, whether a building is damaged matters
+more than how badly. We collapse each model's predictions into undamaged and damaged
+(minor, major or destroyed), without retraining. A \emph{boundary} error crosses between
+undamaged and damaged and survives collapsing; a \emph{severity} error, a wrong damaged
+level, disappears.
+
+\begin{table}[t]
+  \caption{E4: four-class predictions collapsed to damaged vs.\ undamaged, on the 53,137
+  test buildings (15,166 damaged). Four-class errors: the error rate, then the shares of
+  those errors that are boundary and minor$\leftrightarrow$major errors. ``Missed'' is
+  the share of damaged buildings predicted undamaged; ``False alarm'' is the share of
+  undamaged buildings predicted damaged. Brackets: 95\% scene-bootstrap intervals.}
+  \label{tab:e4}
+  \centering
+  \small
+  \setlength{\tabcolsep}{3.5pt}
+  \begin{tabular}{lccccccc}
+    \toprule
+    & \multicolumn{2}{c}{Accuracy (\%)} & \multicolumn{3}{c}{Four-class errors} & \multicolumn{2}{c}{Two-class errors} \\
+    \cmidrule(lr){2-3} \cmidrule(lr){4-6} \cmidrule(lr){7-8}
+    Model & 4-class & 2-class & \% [95\% CI] & Boundary & Min.--maj. & Missed & False alarm \\
+    \midrule
+    Siamese CNN   & 86.0 & 90.4 & 14.0 [12.0, 16.3] & 69\% & 18\% & 15.7\% & 7.2\% \\
+    DINOv2        & 86.4 & 90.6 & 13.6 [11.6, 15.7] & 69\% & 19\% & 18.4\% & 5.8\% \\
+    Zero-shot VLM & 65.5 & 67.5 & 34.5 [30.3, 39.2] & 94\% & 0.1\% & 91.2\% & 9.1\% \\
+    \bottomrule
+  \end{tabular}
+\end{table}
+
+\paragraph{Most errors are about whether a building is damaged, not how badly.} Collapsing removes only 31\% of the CNN's and DINOv2's errors (Table~\ref{tab:e4}); the
+other 69\% are boundary errors, affecting 9.6\% and 9.4\% of all buildings.
+Minor$\leftrightarrow$major, which the xBD authors expect most models to confuse
+\citep{gupta2019xbd}, accounts for 18\% and 19\% of the errors, but the largest confusion
+is no damage$\leftrightarrow$minor (39\% and 40\%). Of the severity errors, 84\% and 87\%
+fall between adjacent levels.
+
+\paragraph{Missed damage.} The CNN misses 15.7\% of damaged buildings and raises false
+alarms on 7.2\% of undamaged ones; DINOv2 misses 18.4\% and raises 5.8\%, with almost the
+same damaged-class F1 (0.833 and 0.832). Both call about one destroyed building in ten
+undamaged (410 and 414 of 4,223), the costliest error in our motivating scenario. E3's
+review selects minor and major buildings about three times as often as undamaged ones,
+so it targets the no damage/minor border where most errors sit.
+
+\subsection{Error analysis}
+\label{sec:errors}
+% Numbers: scratchpad scripts errx.py, errx2.py, by_disaster.py, scene_diff.py (not in the repo).
+% Figure: figures/make_fig_errors.py.
+The buildings flagged in Section~\ref{sec:data} are not misclassified more often: the CNN's error rate is
+14.4\% on buildings touching the image edge and 13.8\% on very small ones, against 14.0\%
+overall (DINOv2: 13.5\%, 13.8\% and 13.6\%). Instead, the 5,119 shared errors concentrate
+in hurricanes, which hold 42\% of the test buildings but 84\% of the shared errors;
+Harvey, Michael and Matthew (37\% of buildings) account for 82\%. The ten scenes with the
+most shared errors, all from hurricanes, contain 4\% of the buildings and 21\% of the
+shared errors, and the models' per-scene error rates correlate at $r = 0.81$. We
+inspected the worst scenes of each hurricane (Figure~\ref{fig:errors}).
+
+\emph{Harvey} (30\% of shared errors), which xBD lists as a flood, damaged buildings
+mainly through water: in its worst scenes the roofs look intact and the streets are
+flooded. The damage scale separates minor (``water surrounding structure'') from major
+damage (``surrounded by water/mud'') by the water's extent \citep{gupta2019xbd}, which a
+crop, often under trees, may not show \citep{valentijn2020multihazard}. Of Harvey's 976
+minor buildings, the CNN rates 64 correctly, 434 as no damage and 474 as major (DINOv2:
+75, 445 and 453).
+
+\emph{Matthew} (24\%) shows a learned prior: 81\% of its training buildings are damaged,
+and both models predict damage for most of its 926 undamaged test buildings (CNN 826,
+DINOv2 668). In two scenes labelled almost entirely undamaged (2 of 184 and 18 of 187
+damaged), the CNN calls 176 and 173 buildings minor, although we see no structural
+damage. The models seem to recognize the event rather than the damage; the overall
+difference between the before and after images does not explain the false alarms
+(Spearman 0.18--0.20 over 188 mostly undamaged scenes).
+% TO CONFIRM (Georgia): look at the Harvey 117/149 and Matthew 107/148 renders before
+% keeping the ``roofs look intact'' and ``no structural damage'' statements.
+
+\emph{Michael} (28\%), a wind event, mostly errs one level low: of its 1,420 shared
+errors, 501 are minor buildings called undamaged and 322 major buildings called minor.
+We inspected scenes, not individual buildings, so we cannot say how many errors are
+label errors.
+
+\begin{figure}[t]
+  \centering
+  \includegraphics[width=0.8\linewidth]{figures/fig_errors.png}
+  \caption{Shared errors in two hurricane test scenes. After images with outlines colored
+  by damage level (white: none, yellow: minor, orange: major, red: destroyed). Left to
+  right: labels and CNN predictions in a flooded Harvey scene, where the CNN calls most
+  minor buildings undamaged, and in a Matthew scene labelled almost entirely undamaged,
+  where it calls most buildings minor.}
+  \label{fig:errors}
+\end{figure}
+
+
+% ===========================================================================
+\section{Demo}
+\label{sec:demo}
+A static web page (\texttt{georgia\_part\_d/demo/mock/overview.html}) shows the labels
+and each model's predictions on one test scene of each of four disaster types, stepping
+through the predictions (E1), misclassifications (E4) and the least-confident 20\% (E3);
+a second tab shows E2. All values come from the saved predictions and our evaluation code.
+
+% ===========================================================================
+\section{Discussion and limitations}
+\label{sec:discussion}
+
+\paragraph{Data.} The official split keeps scenes apart but is not balanced across
+disaster types: the nine \texttt{tier3} events, including all tornadoes, appear only in
+training, and four disaster types have test buildings from a single event. Per-type
+results therefore describe a few events rather than a disaster type in general. Our crops
+add 25\% context on each side of the building, which may leave out damage cues around it
+such as debris or standing water.
+
+\paragraph{Zero-shot VLM.} The VLM was tested with one small model, $224\times224$
+crops and a prompt chosen on 500 validation buildings; larger models or higher-resolution
+inputs may behave differently.
+
+% ===========================================================================
+\section{Conclusion}
+\label{sec:conclusion}
+Leaving a disaster type out of training lowered macro-F1 on it in every run, by 0.029 to
+0.299 depending on the type, with similar losses for the scratch-trained CNN and the
+pretrained DINOv2 on wildfire. The two models tie on the official test set and share
+most errors, which concentrate in three hurricanes. Reviewing the least-confident 20\%
+catches about two thirds of their errors, even on a held-out type; the zero-shot VLM's
+confidence carries no information. Each model was trained once; repeated runs, more
+held-out types for the CNN, and review thresholds with a guaranteed error rate
+\citep{geifman2017selective} are the next steps.
+
+% ===========================================================================
+\section*{Track and team roles}
+% From the team's shared version; first sentence also states the format (moved here from the introduction).
+This is a research project in the course's Agent Track; the Agent Log is in
+Appendix~\ref{app:agentlog}. Kyle Bender built and trained the Siamese CNN, including
+its wildfire-held-out run. Georgia Dawahare wrote the shared evaluation code, ran the
+scoring for E1--E4 and built the demo. Nancy Hu built the data pipeline and ran the
+zero-shot VLM. Qian Tang built and trained the DINOv2 model, including its four held-out
+runs. The code is available at
+\url{https://gitlab.com/kylben2121-group/computer-vision-project}.
+
+\begin{ack}
+We thank Professor Saining Xie and the CSCI-GA 2271 course staff, and NYU High
+Performance Computing for computing resources.
+\end{ack}
+
+\bibliographystyle{abbrvnat}
+{\small \bibliography{refs}}
+
+% ===========================================================================
+\newpage
+\appendix
+
+\section{VLM prompt}
+\label{app:prompt}
+The prompt below was used for the test run. It follows the before and after crops in a
+single user message.
+
+\begin{lstlisting}
+Compare the same central building in two satellite image crops.
+The first image is BEFORE the disaster. The second image is AFTER the disaster.
+Assess the central building, not neighboring buildings.
+
+Compare the building's roof, walls, shape, and visible structural condition.
+Differences in brightness, colour, shadows, vegetation, or image sharpness alone
+are not evidence of structural damage.
+A blurry or dark building is not necessarily destroyed.
+Use the visible evidence to distinguish the four levels below.
+
+A: no damage - the building appears intact, without visible disaster damage.
+B: minor damage - limited damage, such as damage to a small part of the roof,
+while most of the building remains intact.
+C: major damage - substantial damage or partial collapse, with significant
+parts of the building still standing.
+D: destroyed - complete or near-complete collapse, disappearance, or overwhelming
+destruction of the building.
+
+Choose the closest category based on the visible evidence.
+Answer with exactly one letter: A, B, C, or D. Answer:
+\end{lstlisting}
+
+\section{Agent Log}
+\label{app:agentlog}
+\subsection{Kyle Bender}
+
+\begin{enumerate}
+    \item \textbf{Tooling:} I primarily used ChatGPT for  assistance in developing the Siamese CNN. Mainly to build off of the fundamentals that we learned from class in developing a CNN and how to expand that to developing a Siamese NN. Additionally, because this project was a bit more involved I used ChatGPT to help design the training and evaluation pipeline. The team was responsible for implementing and integrating the models, preparing the dataset, managing the Git repository, executing experiments, and interpreting the results.
+
+    \item \textbf{Agent limitations and failures:} Initial architectural recommendations emphasized similarity-based Siamese networks and contrastive learning rather than supervised damage classification. These recommendations required adaptation to the four-class classification problem. Additionally, agent-generated implementations and training recommendations could not be assumed to work correctly in the HPC environment and required manual testing and refinement.
+
+    \item \textbf{Manual verification:}  Final performance was verified by matching all 53,137 test predictions against the original xBD dataset and independently recalculating the evaluation metrics. This was done manually without the use of AI Agent.
+\end{enumerate}
+
+\subsection{Georgia Dawahare}
+% Drafted by the agent from georgia_part_d/AGENT_LOG.md; Georgia to edit into her own words.
+
+\begin{enumerate}
+    \item \textbf{Tooling:} I used Claude Code (Anthropic, model Claude Opus 5.5) in the VS Code extension, with access to the repository and a shell. It wrote most of the code for Part~D: the scoring scripts for E1--E4 and the scene bootstrap, a toy-data check script for each, the demo page and the script that builds its data, a script that downloads the test scenes from the public xBD mirror and reruns Kyle's CNN on a laptop, and it reviewed and revised this report against the repository. I set the questions, chose between the options it proposed, directed the demo design step by step, launched the cluster and Colab jobs, and decided what each change should be. A dated log of 92 entries (\texttt{georgia\_part\_d/AGENT\_LOG.md}) records every failure as it happened; an entry says ``verified'' only if something was actually run.
+
+    \item \textbf{Agent limitations and failures:} The most serious failures would have given wrong numbers silently. The E2 script assumed every disaster type has test buildings; tornado has none, so holding it out would have returned NaN with only a NumPy warning. A \texttt{.gitignore} rule the agent added (\texttt{data/}) also matched Nancy's code folder \texttt{nancy\_part\_a/data/}, so any new module there would have been left out of commits. Its first tests for the review-threshold method passed even with a key step of the paper removed: they checked that the output met \emph{a} bound, not the paper's bound. It counted sampling noise as failure, showing the CNN ``breaking'' a 90\% accuracy promise with a measured 89.97\%. The demo crashed on the real predictions because the mock data always included files the real data lacked. It also made false claims: that Kyle's held-out model could not be reached (only the parent folder was private), that holding out wildfire ``barely changed'' the other disaster types, and, while drafting this report, that Valentijn et al.\ found lower performance on left-out disasters (they found it varies by disaster), that DINOv2's encoder was frozen (unconfirmed), and that the learning rate was halved after two epochs without improvement (it is three). Finally, it explained the Matthew false alarms (Section~\ref{sec:errors}) from four scenes before testing the explanation; on all scenes the data did not support it, so the explanation was dropped.
+
+    \item \textbf{Manual verification:} The tornado problem appeared when the scripts first ran on the real table, the \texttt{.gitignore} problem when I moved the data folder, and the false ``broken promise'' in a demo screenshot; I caught a static-typing error the agent had missed in the editor, and reviewed every demo change on screen before approving it. Each scoring script has toy-data checks whose answers were counted by hand, and we planted bugs on purpose to confirm the checks fail (one of five survived the first tests, which led to a new test). A checksum showed that the first ``held-out'' CNN file was identical to the standard predictions, so E2 waited for the real run. Rerunning Kyle's CNN locally reproduced his saved predictions (3 of 53,137 classes differ, all near-ties), and our E2 script reproduced Qian's held-out results exactly. After each refactor, the saved results and the demo data were regenerated and compared byte for byte with the previous versions. For this report, every number was recomputed from the prediction files and every claim about a cited paper was checked against the paper's text.
+\end{enumerate}
+
+\subsection{Qian Tang}
+\textcolor{red}{TODO (Qian): tooling, agent failures, manual verification.}
+
+\subsection{Nancy Hu}
+
+\begin{enumerate}
+    \item \textbf{Tooling:} I used Claude (Anthropic) for Part~A (data pipeline) and the zero-shot VLM arm (Qwen2.5-VL-3B). I mainly used it to compare the xBD download sources, plan how to store the data once on HPC \texttt{/scratch} so teammates could share it, draft starter code for loading and cleaning, and review my revised code by measuring memory, disk use and run time instead of guessing. I also used it to add chunked, resumable scoring to the VLM run, to debug HPC and Git problems (Slurm job holds, Open OnDemand sign-outs, GitLab push errors, folder permissions), and to make the problem and method slides. I rewrote the data pipeline myself, ran every job on HPC, chose the final VLM prompt, and made the evaluation decisions: score the full test set in chunks, and fix the prompt on validation before running on test.
+
+    \item \textbf{Agent limitations and failures:} The first starter code guessed the dataset's file names wrong, left out source fields we needed, and could skip missing crops when restarted, so I rewrote it myself. Later, for a VLM-only change, the agent also edited shared data files (\texttt{data/splits.py}, README, check scripts) and wrote straight into my working folder without version control. We reverted those files and checked them byte by byte against my repo branch. After that, every change came as a reviewable patch on a separate test branch. Some of the commands it suggested were unsafe or broken: one block opened a new shell (\texttt{srun --pty bash}) and kept going, which ended my terminal, and another relied on a variable from an earlier block and failed with ``permission denied''. It also guessed wrong about which prompt version was in \texttt{main}. The agent could not reach HPC or GitLab, so none of its code was run in the real environment until I ran it.
+
+    \item \textbf{Manual verification:} I ran the synthetic and real-scene data checks myself on my Mac and on HPC. I confirmed that the usable building counts per damage level match the xBD paper exactly (313,033 / 36,860 / 29,904 / 31,560), and that train, validation and test (304,370 / 53,850 / 53,137) each contain all four damage levels. I reviewed every code change with \texttt{git status} and \texttt{git diff} before committing. For the VLM, I checked the 500 validation predictions with my own summary script, which showed the model almost never predicted minor or major damage. I also confirmed the test run covered all 53,137 buildings, with macro-F1 0.217 against 0.208 for always predicting ``no damage''.
+\end{enumerate}
+
+\end{document}

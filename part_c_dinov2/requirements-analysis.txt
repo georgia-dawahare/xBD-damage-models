@@ -1,0 +1,2 @@
+# Optional plotting dependency for saved-summary analysis; no training changes.
+matplotlib>=3.8,<4

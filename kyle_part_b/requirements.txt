@@ -1,0 +1,8 @@
+# Runtime dependencies for training.py and Nancy's prepared-data loader.
+# Install PyTorch (torch) separately using the CPU/CUDA build for your session.
+# These versions also support the Python 3.9 environment used on Burst.
+numpy==1.26.4
+pandas==2.2.3
+Pillow==11.1.0
+matplotlib==3.9.4
+pyarrow==18.1.0

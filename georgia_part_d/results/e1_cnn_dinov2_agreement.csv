@@ -1,0 +1,2 @@
+n,agree,both_right,both_wrong,both_wrong_same_class,errors_cnn,errors_dinov2,only_cnn_wrong,only_dinov2_wrong,oracle_accuracy
+53137,47837,43577,5119,4260,7456,7223,2337,2104,0.9036641135178878

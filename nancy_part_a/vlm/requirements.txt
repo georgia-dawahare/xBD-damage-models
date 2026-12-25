@@ -1,0 +1,3 @@
+# Reference versions; use a separate Python 3.10/3.11 environment.
+transformers==4.51.3
+accelerate==1.6.0

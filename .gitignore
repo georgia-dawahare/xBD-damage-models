@@ -1,0 +1,10 @@
+.DS_Store
+.vscode/
+__pycache__/
+georgia_part_d/data/
+georgia_part_d/.venv/
+georgia_part_d/demo/mock/data.js
+
+# Not for redistribution: xBD imagery, per-building predictions, weights
+*.pt
+*predictions*.csv

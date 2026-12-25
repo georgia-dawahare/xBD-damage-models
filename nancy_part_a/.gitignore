@@ -1,0 +1,15 @@
+__pycache__/
+*.pyc
+.venv*/
+logs/
+raw/
+crops/
+sample/
+models/
+*.tar.gz
+*.zip
+*.safetensors
+.DS_Store
+.Rhistory
+*.parquet
+examples/

@@ -1,0 +1,67 @@
+DINOv2 | E2 leave-one-peril-out predictions
+Qian Tang | Part C | December 18, 2026
+
+Use the four dinov2_heldout_*.csv files as separate --heldout inputs and
+dinov2_standard.csv as the --standard reference. The reference is the original
+fine-tuned seed 2271, epoch 2 model, using the highest-scoring class. Each
+held-out model was trained and validated without its named disaster type.
+
+Each file contains building_id (text), label and pred_label. Class IDs are
+0 no damage, 1 minor damage, 2 major damage and 3 destroyed. Keep IDs as text.
+Each held-out file includes both evaluation splits for that one model. The
+team script assigns rows to groups from the xBD table by building_id. Use
+the entire file, including the other-peril rows, to compute both drop and gap.
+
+Prediction counts
+
+Model             Held-out peril     Other test     Total rows
+Wildfire                  74,760         44,306        119,066
+Flood                     55,005         50,576        105,581
+Hurricane                105,860         31,030        136,890
+Earthquake                51,362         45,371         96,733
+Standard comparison                                     53,137
+
+The four held-out files contain 458,270 predictions for 298,859 distinct
+buildings. A building can occur in several files under different models.
+
+Macro-F1 on the 0 to 1 scale
+
+Peril         Matched n    Standard    Held out    F1 drop     All held-out    In domain
+wildfire          8,831      0.5045      0.4711     0.0334          0.4529       0.7164
+flood             2,561      0.5463      0.4039     0.1424          0.3492       0.7514
+hurricane        22,107      0.6660      0.3672     0.2989          0.3866       0.5538
+earthquake        7,766      0.3320      0.3030     0.0290          0.2274       0.7485
+
+Standard and Held out use the same original-test buildings for each peril.
+F1 drop = Standard minus Held out on those matched buildings. The wildfire
+comparison uses the same 8,831 original-test buildings as the CNN results.
+All held-out covers all eligible buildings of the omitted peril. In domain
+covers original-test buildings from the other perils. Their difference
+(in domain minus all held-out) is f1_gap and includes class-mix differences.
+The scorer averages F1 over classes with true examples. Earthquake has no
+destroyed examples on its original-test subset, so that mean uses 3 classes.
+The full earthquake group has only 3 destroyed examples.
+
+Files and reproduction
+
+results/e2_dinov2.csv contains the team's scoring output, including support
+and F1 for each class. results/e2_dinov2_summary.csv gives the two comparisons.
+The files passed the team's E2 script at Git commit 0827c89a and
+an independent check of all 16 result rows. Each source split matches its
+expected ID set and labels in buildings_slim.parquet. The original metrics
+and checkpoint identities also match the archived experiments.
+
+Extract this folder in the project root and run the command below there.
+Change the --table path if your copy of the same roster is elsewhere.
+
+python georgia_part_d/experiments/e2_heldout.py \
+  --table /scratch/<netid>/xbd/buildings_slim.parquet \
+  --standard DINOv2_E2_Georgia/predictions/dinov2_standard.csv \
+  --heldout wildfire=DINOv2_E2_Georgia/predictions/dinov2_heldout_wildfire.csv \
+  --heldout flood=DINOv2_E2_Georgia/predictions/dinov2_heldout_flood.csv \
+  --heldout hurricane=DINOv2_E2_Georgia/predictions/dinov2_heldout_hurricane.csv \
+  --heldout earthquake=DINOv2_E2_Georgia/predictions/dinov2_heldout_earthquake.csv \
+  --out e2_dinov2_recomputed.csv
+
+Roster SHA-256
+e9c771a737807151fc8e971d600a6c24e87586754bd9b8a3abe8585f9658c85a

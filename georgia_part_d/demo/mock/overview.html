@@ -1,0 +1,930 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Rating building damage after a disaster</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Frank+Ruhl+Libre:wght@700&family=Montserrat:wght@400..700&display=swap" rel="stylesheet">
+<script src="data.js"></script>
+<style>
+  :root {
+    --leave-ms: 600ms;  /* every fade-out between steps: step text and captions */
+    /* ---- style guide (OKLCH; hex = value sampled from / given for the slides) ---- */
+    --no-dmg-green:         oklch(0.6427 0.1336 121.75); /* #80992f */
+    --minor-dmg-orange:     oklch(0.6722 0.1480 54.16);  /* #da792d */
+    --major-dmg-red:        oklch(0.5600 0.1350 18.00);  /* #ac4c55, softened from #b52a40 (less chroma) so major doesn't swamp the panels */
+    --destroyed-violet:     oklch(0.4504 0.1895 290.28); /* #5a34b4 */
+    --primary-title-purple: oklch(0.3579 0.1757 301.20); /* #4f0f87, slide titles + NYU logo */
+    --header-purple:        oklch(0.5994 0.1155 307.83); /* #936cb5, "PROBLEM & DATA" */
+    --background-color:     oklch(1 0 0);                /* #ffffff */
+    --card-purple:          oklch(0.9500 0.0100 301.27); /* lighter than slide card #e2dfe8 */
+    --accent-purple:        oklch(0.3579 0.1757 301.20); /* #4f0f87, NYU purple */
+    --cnn-pink:             oklch(0.6800 0.1900 350.00); /* #ea5da9, shifted pinker from the slides' #f45f74 so it parts from major red */
+    --dino-green:           oklch(0.7546 0.1759 124.23); /* #98c127 */
+    --vlm-blue:             oklch(0.6908 0.1179 204.86); /* #00b0be */
+    /* E4 reds: Georgia's #a00000 / #c46666 / #d8a6a6, shifted darker and warmer so they don't read as the map's major-damage red */
+    --e4-boundary:          oklch(0.38 0.13 32);         /* #791b0c  E4: damaged vs. not */
+    --e4-minor-major:       oklch(0.58 0.10 30);         /* #ae6256  E4: minor <-> major */
+    --flag-yellow:          oklch(0.88 0.17 95);         /* #fbd530, dotted ring around flagged misclassifications */
+    --e4-other:             oklch(0.76 0.05 30);         /* #cfa69e  E4: other */
+    /* neutrals + derived (not in the guide) */
+    --title-font: "Frank Ruhl Libre", Georgia, serif;
+    --header-font: Montserrat, "Segoe UI", sans-serif;
+    --text: oklch(0.3211 0 0);  /* #333, slide body */
+    --dim:  oklch(0.5103 0 0);  /* #666, slide footnote */
+    --line: oklch(0 0 0 / 0.12);
+    --accent-on-image: oklch(0.86 0.09 305); /* accent-purple lightened so it reads on dark imagery */
+    --accent-soft: oklch(0.78 0.07 305);     /* third purple step for E4 */
+    --hover-purple: color-mix(in oklch, var(--accent-purple) 62%, white); /* old unselected-scene shade */
+    --track-purple: color-mix(in oklch, var(--accent-purple) 22%, white); /* steps outline ahead of the sweep */
+  }
+  * { box-sizing: border-box; }
+  body { margin: 0; background: var(--background-color); color: var(--text); font: 14px/1.4 Montserrat, "Segoe UI", sans-serif; }
+  .page { padding: 22px 48px 18px; display: grid; gap: 14px; }
+  h2, h3, figcaption b, .stage { font-family: var(--header-font); font-weight: 700; }
+  h1 { margin: 0; font: 700 46px/1.1 var(--title-font); color: var(--primary-title-purple); }
+  /* title centred, one tab either side of it; subheader centred underneath */
+  header { display: grid; grid-template-columns: 1fr auto 1fr; column-gap: 48px; align-items: center; }
+  header h1 { grid-column: 2; }
+  header .sub { grid-column: 1 / -1; justify-content: center; }
+  .tabs { display: contents; }
+  .tabs a:first-child { grid-column: 1; grid-row: 1; justify-self: end; }
+  .tabs a:last-child { grid-column: 3; grid-row: 1; justify-self: start; }
+  /* tabs styled like the section headers (DEMO, E1 …), all header purple; the current page is underlined */
+  .tabs a { font: 700 13px var(--header-font); letter-spacing: .18em; text-transform: uppercase; color: var(--header-purple);
+            text-decoration: none; padding: 4px 2px; border-bottom: 2px solid transparent; }
+  .tabs a[aria-current="page"] { color: var(--header-purple); border-bottom-color: var(--header-purple); }
+  .sub { margin: 6px 0 0; color: var(--dim); font-size: 16px; display: flex; flex-wrap: wrap; }
+  .divided > span + span { border-left: 1px solid var(--line); margin-left: .9em; padding-left: .9em; }
+
+  /* ---- toolbar ---- */
+  /* every control is --ctl-h tall as seen, rings included: scene buttons h-6 + 2x3px ring, pills h-4 + 2x2px outline */
+  .toolbar { --ctl-h: 32px; display: flex; flex-wrap: wrap; gap: 8px; align-items: center; }
+  .chip { border: 0; background: var(--accent-purple); color: oklch(1 0 0); border-radius: 18px; padding: 7px 15px;
+          cursor: pointer; font: 600 14px Montserrat, sans-serif; outline: 2px solid transparent; outline-offset: 1px; }
+  .chip.on { outline-color: var(--accent-purple); }
+  /* ring drawn inside (2px purple, 1px white gap) so play stays --ctl-h tall like the outlined controls.
+     idle/paused: white; playing: filled */
+  .play { box-shadow: inset 0 0 0 2px var(--accent-purple), inset 0 0 0 3px oklch(1 0 0);
+          background: oklch(1 0 0); color: var(--accent-purple); }
+  .play:hover { background: var(--hover-purple); color: oklch(1 0 0); }
+  .play.playing { background: var(--accent-purple); color: oklch(1 0 0); }
+  /* fixed width so the toolbar never shifts; icon + label centred as a group in every state */
+  .play { height: var(--ctl-h); width: 112px; border-radius: calc(var(--ctl-h) / 2); padding: 0; display: inline-flex; align-items: center; justify-content: center; gap: 6px; }
+  .chip svg { position: static; display: block; width: 18px; height: 18px; }
+  /* icon swap: outgoing icon blurs as it fades */
+  .swap { display: grid; } .swap > svg { grid-area: 1 / 1; transition: opacity .25s, filter .25s; }
+  .swap > svg { opacity: 0; filter: blur(4px); }
+  [data-state="play"] .i-play, [data-state="pause"] .i-pause, [data-state="resume"] .i-resume { opacity: 1; filter: none; }
+  /* disaster dropdown: the button shows the current disaster's icon and a chevron, filled like the pause state
+     (purple ring, 1px white gap, purple fill); the open list names each disaster and highlights the current one */
+  .dd { position: relative; }
+  .dd-btn { height: var(--ctl-h); display: inline-flex; align-items: center; gap: 6px; padding: 0 10px 0 14px; border: 0; cursor: pointer;
+            border-radius: calc(var(--ctl-h) / 2); background: var(--accent-purple); color: oklch(1 0 0);
+            box-shadow: inset 0 0 0 2px var(--accent-purple), inset 0 0 0 3px oklch(1 0 0); }
+  .dd-btn:hover { background: var(--hover-purple); }
+  .dd svg { position: static; width: 18px; height: 18px;  /* 2px stroke on a 24px grid ~ the 600-weight label text */ fill: none; stroke: currentColor; stroke-width: 2; stroke-linecap: round; stroke-linejoin: round; flex: none; }
+  .dd-btn .chev { width: 16px; height: 16px; transition: rotate .2s; }
+  .dd-btn[aria-expanded="true"] .chev { rotate: 180deg; }
+  .dd-list { position: absolute; top: calc(100% + 8px); left: 50%; translate: -50% 0; z-index: 6; width: max-content; margin: 0; padding: 4px; list-style: none;
+             background: oklch(1 0 0); border: 1.5px solid var(--line); border-radius: 12px;
+             box-shadow: 0 1px 2px oklch(0 0 0 / .05), 0 6px 18px oklch(0 0 0 / .1); }
+  .dd-list button { width: 100%; display: flex; align-items: center; gap: 8px; padding: 6px 14px;  /* left-aligned so the icons line up; list is content-wide, so equal padding both sides */ border: 0; border-radius: 8px;  /* 12 - 4 padding */
+                    background: none; color: var(--accent-purple); font: 600 14px Montserrat, sans-serif; cursor: pointer; }
+  .dd-list button:hover { background: var(--card-purple); }
+  .dd-list button[aria-selected="true"] { background: var(--track-purple); }
+  /* CSS tooltip: the native title tooltip didn't show for Georgia in Chrome, and it's slow anyway */
+  [data-tip] { position: relative; }
+  [data-tip]::after { content: attr(data-tip); position: absolute; bottom: calc(100% + 8px); left: 50%; translate: -50% 0; z-index: 5;
+                      background: var(--text); color: oklch(1 0 0); font: 600 12px Montserrat, sans-serif; white-space: nowrap;
+                      padding: 4px 8px; border-radius: 6px; opacity: 0; pointer-events: none; transition: opacity .15s; }
+  [data-tip]:hover::after, [data-tip]:focus-visible::after { opacity: 1; }
+
+  /* sliding pill: white track with a purple outline (like a selected scene button), purple fill;
+     a white copy of the labels is clipped inside the fill,
+     so a label reads correctly wherever the fill edge is (also mid-animation) */
+  .seg { position: relative; height: calc(var(--ctl-h) - 4px); padding: 1px; /* same 1px white gap as .chip.on's outline-offset */ border-radius: calc(var(--ctl-h) / 2 - 2px); background: oklch(1 0 0); outline: 2px solid var(--accent-purple); }
+  .seg-opts { display: flex; }
+  .seg button { border: 0; background: none; color: var(--accent-purple); font: 600 14px Montserrat, sans-serif; padding: 0 14px;
+                height: calc(var(--ctl-h) - 6px); border-radius: calc(var(--ctl-h) / 2 - 3px); cursor: pointer; }
+  .seg button:focus-visible { outline: 2px solid var(--accent-purple); outline-offset: -3px; }
+  /* the fill covers the whole track and is clipped to the selected span: one animated property (clip-path),
+     so the purple shape and its white labels can't drift apart mid-slide */
+  .seg-fill { position: absolute; inset: 1px; pointer-events: none; background: var(--accent-purple); clip-path: inset(0 100% 0 0); }
+  /* steps outline: dark purple at rest. While the animation runs (.running) the ring turns very light and the
+     dark ring sweeps over it left to right (clipped at --p) */
+  @property --p { syntax: '<length>'; inherits: true; initial-value: 0px; }
+  #steps { outline: none; }
+  #steps::before, #steps::after { content: ""; position: absolute; inset: -2px; padding: 2px; pointer-events: none;
+                   border-radius: calc(var(--ctl-h) / 2); background: var(--accent-purple);
+                   mask: linear-gradient(#000 0 0) content-box exclude, linear-gradient(#000 0 0);
+                   transition: background-color .4s; }
+  #steps::after { clip-path: inset(0 calc(100% - var(--p)) 0 0); }
+  #steps.running::before { background: var(--track-purple); }
+  .seg-fill .seg-opts { position: absolute; top: 0; left: 0; width: max-content; }
+  .seg-fill button { color: oklch(1 0 0); }
+
+  .sep { width: 1px; height: 26px; background: var(--line); margin: 0 6px; }
+
+  /* ---- scene: truth on top (story | truth | legend), models below ---- */
+  /* panels are 340 - --shrink px. Card edge → panel and panel → panel are all 25px (6px inset + 18px padding + 1.5px border
+     at the edges), which keeps the animation card its size. Subgrids must use the same column gap (--cg), else the middle track
+     comes out narrower */
+  .scene { --shrink: 10px; --cg: 25px; margin-inline: 6px; display: grid;
+           gap: calc(12px + var(--pad, 0px) + var(--shrink)) var(--cg); padding-top: calc(var(--pad, 0px) + var(--shrink));
+           grid-template-columns: repeat(3, minmax(0, calc(340px - var(--shrink)))); }
+  .top, .grid { grid-column: 1 / -1; display: grid; grid-template-columns: subgrid; gap: var(--cg); }
+  .story { display: flex; flex-direction: column; justify-content: flex-start; gap: 8px; }
+  .story .stage { font-size: 20px; color: var(--primary-title-purple); }
+  .story .hint { color: var(--dim); font-size: 14px; }
+  /* top row has two subgrid rows (caption, image) so the key can centre on the truth image and never moves */
+  .top { grid-template-rows: auto 1fr; row-gap: 0; }
+  #truth { grid-column: 1; grid-row: 1 / 3; display: grid; grid-template-rows: subgrid; transition: translate var(--truth-slide) ease; }
+  /* at rest (before the first play or step click) ground truth is centred, one column to the right; leaving rest it slides
+     to its place over CNN, and the step text + key fade in as soon as it no longer covers them */
+  .scene { --truth-slide: 700ms; --text-at: 250ms; }  /* --text-at: when the sliding image clears the text's left edge (measured at 1920) */
+  .rest #truth { translate: calc(100% + var(--cg)) 0; }
+  .col1 { transition: opacity .4s ease var(--text-at); }
+  .rest .col1 { opacity: 0; transition: none; }
+  /* ground truth sits over the CNN panel; the step text + key span the DINOv2 and VLM columns, centred together on the
+     truth image. The text box is as tall as the tallest step's text (--story-h, set in layoutStory), so nothing moves between steps */
+  .col1 { grid-column: 2 / 4; grid-row: 2; align-self: center; position: relative; }
+  .col1 { translate: 0 var(--pad, 0px); }  /* step text and key move down as far as the model panels (2 × pad in all) */
+  .col1 .story { min-height: var(--story-h, auto); margin-bottom: 14px; text-align: center; }
+  /* step text: title fades in, then its subtitle; .out fades both before a swap */
+  .stage.in { animation: fade-in var(--title-ms) both; }
+  .hint.in { animation: fade-in var(--title-ms) var(--title-ms) both; }
+  .story.out > * { animation: fade-out var(--leave-ms) both; }
+  @keyframes fade-out { to { opacity: 0; } }
+  /* key in two evenly spaced columns: damage levels, then misclassified + flagged centred against them (rows 2 and 3) */
+  .legend { display: grid; grid-template-columns: auto auto; grid-template-rows: repeat(4, auto); justify-content: space-evenly; gap: 8px 0; font-size: 14px; }
+  .legend > [class^="lg-k"] { grid-column: 1; }
+  .legend > .lg-x { grid-area: 2 / 2; } .legend > .lg-fl { grid-area: 3 / 2; }
+  /* the key rows that belong to the current step are bold (played or clicked); not once the animation has finished */
+  .s-predictions .legend > [class^="lg-k"], .s-mistakes .lg-x, .s-flags:not(.s-restore) .lg-fl { font-weight: 700; }
+  .legend > span { transition: opacity var(--toggle-ms), font-weight .8s ease; }  /* variable font: weight eases */
+  .legend i { display: inline-block; width: 12px; height: 12px; border-radius: 2px; margin-right: 6px; vertical-align: -1px; }
+  /* the key's ✕ is drawn like the map's: fill inside a black outline, which gives it contrast on the white page */
+  .legend .dark { position: relative; }  /* same 12px box as the colour swatches */
+  .legend .dark::after { position: absolute; inset: 0; display: grid; place-items: center; }
+  .legend .x:not(.fl) { margin-right: 10px; }  /* label starts where the flagged one does, past its wider ringed icon */
+  .legend .x::after { content: "✕"; color: oklch(1 0 0); font: 900 15px sans-serif; -webkit-text-stroke: 3px oklch(0 0 0); paint-order: stroke fill; translate: 0 -1px; }
+  .legend svg.flag-key { position: static; width: 24px; height: 24px; margin: -6px 4px -6px -6px; vertical-align: -1px; overflow: visible; }  /* the map's ringed ✕, drawn the same */
+  .flag-key .ring { opacity: 1; stroke-width: 6px; } .flag-key .ring-edge { stroke-width: 9px; }
+  .flag-key .mk { opacity: 1; font-size: 30px; stroke-width: 7px; }  /* ✕ sits fully inside the ring */
+
+  /* ---- scene panels ---- */
+  figure { margin: 0; }
+  figcaption { display: flex; justify-content: space-between; align-items: baseline; margin-bottom: 4px; }
+  figcaption b { font-size: 16px; color: var(--primary-title-purple); }
+  figcaption .stat { font-size: 13px; color: var(--dim); }
+  .count { display: grid; margin-top: 6px; font-size: 13px; color: var(--dim); text-align: center; }  /* one caption per step under the image, stacked in one cell so nothing shifts */
+  figcaption .stat em { font-style: normal; color: var(--text); font-weight: 700; }
+  .view { position: relative; aspect-ratio: 1; border-radius: 12px; overflow: hidden; background: oklch(0 0 0); }
+  .img { position: absolute; inset: 0; background-size: cover; filter: brightness(.75) saturate(.85); }
+  .img.post { transition: opacity .3s; }
+  .pre .img.post { opacity: 0; }
+  svg { position: absolute; inset: 0; width: 100%; height: 100%; }
+  polygon { stroke-width: 2; fill-opacity: .22; vector-effect: non-scaling-stroke; transition: opacity .5s, stroke-width .3s; }
+  .k0 polygon { stroke: var(--no-dmg-green); fill: var(--no-dmg-green); }
+  .k1 polygon { stroke: var(--minor-dmg-orange); fill: var(--minor-dmg-orange); }
+  .k2 polygon { stroke: var(--major-dmg-red); fill: var(--major-dmg-red); }
+  .k3 polygon { stroke: var(--destroyed-violet); fill: var(--destroyed-violet); }
+  .kn polygon { stroke: oklch(1 0 0 / 0.5); fill: none; stroke-dasharray: 4 3; }
+  g { transition: opacity .5s; }
+  .s-hidden .model g { opacity: 0; }
+  /* static end state of each step (used when jumping by clicking a step) */
+  .scene { --faded: .4; }  /* correct buildings while the mistakes show: faded, but still visible */
+  .s-mistakes .model g.ok { opacity: var(--faded); }
+  .s-flags .model g.ok { opacity: var(--faded); }  /* flagged step: correct ones stay dim; every misclassification stays bright, the flagged ones change style */
+  .mk { opacity: 0; transition: opacity .5s; font: 900 30px sans-serif; fill: oklch(1 0 0); text-anchor: middle; dominant-baseline: central;
+        paint-order: stroke; stroke: oklch(0 0 0); stroke-width: 6px; }
+  .s-mistakes .bad .mk, .s-flags .bad .mk { opacity: 1; }
+  /* flagged misclassifications: a dashed yellow ring around the ✕ (pathLength 12: 12 dashes, each .7 long with a .3 gap), rimmed in black like the ✕;
+     the black rim dashes run .1 past each end of the yellow ones (offset .1) so the ends are rimmed too */
+  .ring { opacity: 0; fill: none; stroke: var(--flag-yellow); stroke-width: 6px; stroke-dasharray: .7 .3; }
+  .ring-edge { stroke: oklch(0 0 0); stroke-width: 10px; stroke-dasharray: .9 .1; stroke-dashoffset: .1; }
+  .s-flags .bad.fl .ring { opacity: 1; }
+  .s-flags.s-restore .model g { opacity: 1; }  /* end of the animation: everything back */
+
+  /* played animation (.anim): the same end states, reached in waves. "from"-only keyframes end on the static value.
+     .paused freezes every wave in place */
+  @keyframes fade-in { from { opacity: 0; } }
+  @keyframes dim-from-full { from { opacity: 1; } }
+  @keyframes rise-from-dim { from { opacity: var(--faded); } }
+  /* durations are in timeline units: --u scales them so the whole animation matches the JS clock */
+  .xfade .img.post { animation: fade-in var(--toggle-ms) both; }  /* images switch with the toggle */
+  /* every step runs one schedule: slide, title, subtitle, a pause for the question (--q-ms), then 4 label waves of --wave-ms each,
+     --gap-ms apart (no damage, minor, major, destroyed), then the captions. --w0 is when the first wave starts, from the step class change */
+  .anim:is(.s-mistakes, .s-flags) { --w0: calc(var(--step-ms) + 2 * var(--title-ms) + var(--q-ms)); }  /* predictions: the step class arrives at the first wave */
+  .anim .k1, .anim .lg-k1 { --wi: 1; } .anim .k2, .anim .lg-k2 { --wi: 2; } .anim .k3, .anim .lg-k3 { --wi: 3; }
+  .anim * { --wd: calc(var(--w0, 0s) + var(--wi, 0) * var(--gap-ms)); }
+  .anim.s-predictions .model g { animation: fade-in var(--wave-ms) var(--wd) both; }
+  /* 3D lift (scale + shadow), then settle: ground-truth buildings per prediction wave (also fuller fill + thicker outline), only the ✕ icons per misclassified
+     wave, only the ✕ icons per flagged wave (changing style) */
+  .view g, .mk, .ring { transform-box: fill-box; transform-origin: center; }
+  @keyframes lift { 40% { transform: scale(1.5); filter: drop-shadow(0 6px 2px rgb(0 0 0 / .8)); } }
+  .anim.s-predictions #truth g:not(.kn) { animation: lift var(--wave-ms) var(--wd) ease-in-out both; }
+  @keyframes lift-fill { 40% { fill-opacity: .75; stroke-width: 3; } }  /* ground truth only: fuller fill + thicker outline at the peak */
+  .anim.s-predictions #truth g:not(.kn) polygon { animation: lift-fill var(--wave-ms) var(--wd) ease-in-out both; }
+  .anim.s-mistakes .model g.ok { animation: dim-from-full var(--wave-ms) var(--w0) both; }  /* correct ones dim with the first wave */
+  @keyframes mk-fill { 40% { stroke-width: 9px; } }  /* ✕: already solid white, so only its black outline thickens at the peak */
+  .anim.s-mistakes .model .mk { animation: fade-in var(--wave-ms) var(--wd) both, lift var(--wave-ms) var(--wd) ease-in-out both,
+                                           mk-fill var(--wave-ms) var(--wd) ease-in-out both; }  /* ✕ waves by predicted label */
+  /* flagged misclassifications: each ✕ changes style as it lifts, in the label waves */
+  .anim.s-flags .model .bad.fl .ring { animation: fade-in var(--wave-ms) var(--wd) both, lift var(--wave-ms) var(--wd) ease-in-out both; }
+  .anim.s-flags .model .bad.fl .mk { animation: lift var(--wave-ms) var(--wd) ease-in-out both,
+                                                mk-fill var(--wave-ms) var(--wd) ease-in-out both; }
+  .anim.s-restore .model g.ok { animation: rise-from-dim var(--restore-ms) both; }
+  /* key: fades out as play starts, then each row returns with its wave (✕ row with the ✕s, flagged row with the flagged ✕s) */
+  .s-hidden .legend > span, .anim .legend > span { opacity: 0; }  /* hidden at rest; fades out as play starts */
+  .anim.s-predictions .legend > [class^="lg-k"] { opacity: 1; animation: fade-in var(--wave-ms) var(--wd) both; }
+  .anim.s-mistakes .legend > [class^="lg-k"], .anim.s-mistakes .lg-x { opacity: 1; }
+  /* the ✕ and flagged rows arrive with their step's first wave */
+  .anim.s-mistakes .lg-x { animation: fade-in var(--wave-ms) var(--w0) both; }
+  .anim.s-flags .legend > span { opacity: 1; }
+  .anim.s-flags .lg-fl { animation: fade-in var(--wave-ms) var(--w0) both; }
+  .paused, .paused * { animation-play-state: paused !important; }
+  .model figcaption b { color: var(--mc); }
+  .cap { grid-area: 1 / 1; opacity: 0; transition: opacity var(--leave-ms); }
+  .count b { color: var(--text); }  /* the count itself, bold */
+  .s-predictions .c0, .s-mistakes .c1, .s-flags .c2 { opacity: 1; }
+  /* while playing: the captions start as the last wave lands, each half a fade after the previous (--ci) */
+  .model:nth-child(1) { --ci: 0; } .model:nth-child(2) { --ci: 1; } .model:nth-child(3) { --ci: 2; }
+  .anim .model { --cap-at: calc(var(--w0, 0s) + 3 * var(--gap-ms) + var(--wave-ms) + .5 * var(--ci) * var(--title-ms)); }
+  .anim.s-predictions .c0, .anim.s-mistakes .c1, .anim.s-flags .c2 { animation: fade-in var(--title-ms) var(--cap-at) both; }
+  .anim.s-mistakes .c0, .anim.s-flags .c1 { animation: leave var(--leave-ms) both; }  /* out with the step text */
+  @keyframes leave { from { opacity: 1; } to { opacity: 0; } }
+
+  /* ---- result cards ---- */
+  /* cards sit right of the scene; they wrap below it when the window is too narrow for 520px */
+  .main { display: flex; flex-wrap: wrap; gap: 24px 48px; align-items: stretch; }  /* both cards as tall as the taller one */  /* wider column gap: more air between scene and card */
+  .left { flex: 0 0 auto; display: grid; gap: 12px; align-content: start; padding: 12px 18px 16px; }  /* top 12px like the result sections, so "Demo" lines up with "E1" */
+  /* two white cards side by side, same style: the animation with its controls, and the three results */
+  .left, .cards { background: oklch(1 0 0); border: 1.5px solid var(--line); border-radius: 16px;
+                  box-shadow: 0 1px 2px oklch(0 0 0 / .04), 0 4px 12px oklch(0 0 0 / .05); }
+  .cards { position: relative; flex: 1 1 520px; display: grid; grid-template-columns: minmax(0, 1fr); align-content: start; row-gap: var(--rgap, 0px); }  /* any extra height becomes equal gaps between sections (set in JS), so E3's chart ends level with the panel captions */
+  .card { padding: 12px 18px; }
+  .card[data-i="2"] { padding-bottom: 16px; }  /* same as the animation card's bottom padding */
+  .card + .card { position: relative; }
+  .card:not([data-i="0"]) { padding-top: 0; }  /* E4 and E3 headings sit closer to the divider above them */
+  .card + .card::before { content: ""; position: absolute; top: calc(var(--rgap, 0px) / -2);  /* divider in the middle of the gap */ left: 18px; right: 18px; height: 1px; background: var(--line); }  /* divider inset to the text edges */
+  /* while playing (and on step clicks), the current step's result lifts in place and the others recede.
+     Steps map to sections in order: predictions → E1, misclassified → E4, flagged → E3.
+     Each section has a blurred copy (ghost) in the same grid cell. In focus mode every slot shows its ghost, and the real
+     section is visible only while it is lifted (in place: 1.03× on a white panel with a shadow) or settling back.
+     Only transform, scale and opacity animate (no live blur or shadow repaints). */
+  .cards .card[data-i="0"] { grid-row: 1; } .cards .card[data-i="1"] { grid-row: 2; } .cards .card[data-i="2"] { grid-row: 3; }
+  .cards .card { grid-column: 1; position: relative; z-index: 1; border-radius: 12px; will-change: transform, scale, opacity;
+                 transition: transform .9s ease, scale .9s ease, opacity .9s ease; }  /* leaving focus mode: everything settles together */
+  /* two properties so a result settles in two phases: transform (the 1.03× lift) brings it back to full size first,
+     then scale (.97×, the receded size) shrinks it as it fades into its ghost */
+  .cards .card::after { content: ""; position: absolute; inset: var(--panel-top, 0px) 0 0; z-index: -1; border-radius: inherit;
+                        background: oklch(1 0 0); box-shadow: 0 1px 2px oklch(0 0 0 / .05), 0 6px 18px oklch(0 0 0 / .1);
+                        opacity: 0; transition: opacity .4s ease .4s; pointer-events: none; }  /* the lifted panel; fades once settled */
+  .cards .card.ghost { z-index: 0; opacity: 0; filter: blur(3px); scale: .97; pointer-events: none; transition: opacity .9s ease; }
+  .cards .card.ghost::before, .cards .card.ghost::after { content: none; }
+  .cards[data-focus] .card.ghost { opacity: .45; }
+  .cards[data-focus] .card::before { opacity: 0; transition: opacity .9s; }  /* dividers step aside */
+  /* receding: settle to full size (.4s), then shrink and fade out over its ghost (.4s) */
+  .cards[data-focus] .card:not(.ghost) { opacity: 0; scale: .97; transition: transform .4s ease, scale .4s ease .4s, opacity .4s ease .4s; }
+  /* lifting: fade in over its ghost (.1s), then rise in place (.4s); all inside the .9s step-fill slide */
+  .cards[data-focus="0"] .card[data-i="0"]:not(.ghost), .cards[data-focus="1"] .card[data-i="1"]:not(.ghost), .cards[data-focus="2"] .card[data-i="2"]:not(.ghost) {
+    opacity: 1; z-index: 2; scale: 1; transform: scale(1.03);
+    transition: opacity .1s ease, scale .1s ease, transform .4s ease .1s; }
+  .cards[data-focus="0"] .card[data-i="0"]::after, .cards[data-focus="1"] .card[data-i="1"]::after, .cards[data-focus="2"] .card[data-i="2"]::after {
+    opacity: 1; transition: opacity .1s ease; }  /* panel is solid before the lift starts */
+  /* DEMO heading and the controls share the card's first row: heading at the left, controls centred on the card */
+  .left > .card-h, .left > .toolbar { grid-row: 1; grid-column: 1; align-self: center; }
+  /* space above the controls: the space below the model images (caption 6px margin + one 13px line + the card's 16px bottom
+     padding, less the 12px top padding), then 10px less (Georgia) */
+  .left > .toolbar { justify-self: center; margin-top: calc(4px + 6px + 13px * 1.4 - 10px); }
+  .left > .card-h { align-self: start; margin-top: calc((32px - 1lh) / 2); }  /* DEMO stays put, level with E1 */
+  .card h2, .card-h { margin: 0; font-size: 13px; letter-spacing: .18em; text-transform: uppercase; color: var(--header-purple); }
+  .card h2 { font-size: 11px; }  /* E# headings a step smaller than DEMO */
+  .card h2 span { border-left: 1px solid var(--line); margin-left: .9em; padding-left: .9em; }  /* divider, as in the page subheader */
+  .cards > .card[data-i="0"] h2 { margin-top: calc((32px - 1lh) / 2); }  /* level with DEMO, which is centred on the 32px controls row */
+  .card h3 { text-align: center; margin: 6px 0 6px; font-size: 18px; line-height: 1.25; color: var(--primary-title-purple); }
+  .card .sub { margin: 0 0 6px; justify-content: center; text-align: center; }  /* page-subheader style, tucked under the title */
+  /* all three charts: units live in the axis title (ticks are bare numbers); rates in %, macro-F1 as a 0–1 score;
+     grid lines on the value axis only */
+  /* tabs: both sections share one grid cell and the inactive one is only made invisible, so its layout stays measurable */
+  .page { position: relative; }
+  .main, .analysis { grid-area: 2 / 1 / 3 / 2; }  /* explicit end lines: hidden (absolute) tabs keep the column width */
+  /* out of flow and clipped to zero height (its contents still lay out at full width, so they stay measurable): the hidden tab adds no scroll height */
+  .main.off, .analysis.off { visibility: hidden; position: absolute; inset: 0 0 auto; height: 0; overflow: hidden; }
+  .analysis { align-self: start; background: oklch(1 0 0); border: 1.5px solid var(--line); border-radius: 16px;
+              box-shadow: 0 1px 2px oklch(0 0 0 / .04), 0 4px 12px oklch(0 0 0 / .05); }
+  .analysis.card { padding: 18px 18px 0; }  /* .card zeroes the top padding for the stacked results; each chart brings its own bottom space */
+  .sec + .sec { border-top: 1px solid var(--line); padding-top: 14px; }
+  .pair { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 480px), 1fr)); column-gap: 48px; }  /* three across, fewer when narrow */
+  .chart { display: grid; grid-row: span 4; grid-template-rows: subgrid; padding-bottom: 16px; }  /* title, subtitle, chart and note line up across a row */
+  .analysis .note { margin: 10px auto 4px; max-width: 62ch; text-align: center; text-wrap: balance; }
+  .axis-title { fill: var(--dim); font-size: 12px; font-weight: 700; }
+  .card .note { color: var(--dim); }
+  .card svg { position: static; width: 100%; height: auto; display: block; }
+  .axis text, .lbl { fill: var(--dim); font-size: 13px; }
+  .val { fill: var(--text); font-size: 14px; font-weight: 700; }
+</style>
+</head>
+<body>
+<div class="page">
+  <header>
+    <h1>Rating building damage after a disaster</h1>
+    <nav class="tabs" aria-label="Demo sections">
+      <a href="#overview" aria-current="page">Overview</a>
+      <a href="#analysis">Analysis</a>
+    </nav>
+    <p class="sub divided"><span><span id="npairs"></span> xBD satellite pairs</span><span><span id="ntest"></span> test buildings</span></p>
+  </header>
+
+  <main class="main">
+  <div class="left">
+    <h2 class="card-h">Demo</h2>
+    <div class="toolbar" id="toolbar">
+      <button class="chip play" id="play" aria-label="Play" data-state="play"><span class="swap"><svg class="i-resume" viewBox="0 0 24 24" fill="currentColor"><rect x="4.5" y="5" width="3" height="14" rx="1"/><path d="M10 5v14l10-7z"/></svg><svg class="i-play" viewBox="0 0 24 24" fill="currentColor"><path d="M7 4.5v15l12-7.5z"/></svg><svg class="i-pause" viewBox="0 0 24 24" fill="currentColor"><rect x="6" y="4.5" width="4" height="15" rx="1"/><rect x="14" y="4.5" width="4" height="15" rx="1"/></svg></span><span class="lbl">play</span></button>
+      <span class="sep"></span>
+      <div class="seg" id="steps" role="group" aria-label="Animation step"><div class="seg-opts">
+        <button data-step="0">predictions</button><button data-step="1">misclassified</button><button data-step="2">flagged</button>
+      </div></div>
+      <span class="sep"></span>
+      <div class="dd" id="scenes"></div>
+      <span class="sep"></span>
+      <div class="seg" id="view" role="group" aria-label="Image date"><div class="seg-opts">
+        <button data-view="pre" data-tip="Image before disaster">before</button><button data-view="post" data-tip="Image after disaster">after</button>
+      </div></div>
+    </div>
+  <section class="scene rest" id="scene">
+    <div class="top">
+      <div class="col1">
+        <div class="story"><div class="stage" id="stage"></div><div class="hint" id="hint"></div></div>
+        <div class="legend">
+          <span class="lg-k0"><i style="background:var(--no-dmg-green)"></i>no damage</span>
+          <span class="lg-k1"><i style="background:var(--minor-dmg-orange)"></i>minor</span>
+          <span class="lg-k2"><i style="background:var(--major-dmg-red)"></i>major</span>
+          <span class="lg-k3"><i style="background:var(--destroyed-violet)"></i>destroyed</span>
+          <span class="lg-x"><i class="dark x"></i>misclassified</span>
+          <span class="lg-fl"><svg class="flag-key" viewBox="-34 -34 68 68" aria-hidden="true"><circle class="ring ring-edge" r="26" pathLength="12"/><circle class="ring" r="26" pathLength="12"/><text class="mk">✕</text></svg>flagged misclassifications</span>
+        </div>
+      </div>
+      <figure id="truth"></figure>
+    </div>
+    <div class="grid" id="models"></div>
+  </section>
+  </div>
+
+  <section class="cards">
+    <div class="card" data-i="0">
+      <h2>E1<span>Architecture</span></h2>
+      <h3>CNN &amp; DINOv2 tie for best damage predictor</h3>
+      <p class="sub">Both trained models are significantly better than zero-shot</p>
+      <svg id="e1" viewBox="0 0 680 169"></svg>
+    </div>
+    <div class="card" data-i="1">
+      <h2>E4<span>Damaged or not</span></h2>
+      <h3>Identifying if there's damage caused the most mistakes</h3>
+      <p class="sub">Only about 1 in 5 CNN/DINOv2 misclassifications are minor vs. major</p>
+      <svg id="e4" viewBox="0 0 680 168"></svg>
+    </div>
+    <div class="card" data-i="2">
+      <h2>E3<span>Flag unsure buildings</span></h2>
+      <h3>Setting aside uncertain predictions improves accuracy</h3>
+      <p class="sub">Removing the least-confident 20% roughly halves errors on the rest</p>
+      <svg id="e3" viewBox="0 0 680 218"></svg>
+    </div>
+  </section>
+  </main>
+
+  <section class="analysis card off"></section>  <!-- filled from D.saved below; no id, so #analysis doesn't scroll -->
+
+</div>
+
+
+<script>
+const D = window.DEMO, M = Object.keys(D.models), COLOR = {cnn: 'var(--cnn-pink)', dinov2: 'var(--dino-green)', vlm: 'var(--vlm-blue)'};
+const CHART_NAME = {...D.models, cnn: 'CNN', vlm: 'VLM'};  // short names in the charts; the panels keep the full ones
+const pct = x => Math.round(x * 100) + '%', pct1 = x => (x * 100).toFixed(1) + '%';
+document.getElementById('ntest').textContent = D.n_test.toLocaleString();
+document.getElementById('npairs').textContent = D.n_pairs.toLocaleString();
+
+/* ---------- scene panels ---------- */
+let sceneName = 'Hurricane', step = null;  // default: no step, plain model panels
+const ICON = {
+  Wildfire: '<path d="M8.5 14.5A2.5 2.5 0 0 0 11 12c0-1.38-.5-2-1-3-1.07-2.14-.22-4.05 2-6 .5 2.5 2 4.9 4 6.5 2 1.6 3 3.5 3 5.5a7 7 0 1 1-14 0c0-1.15.43-2.29 1-3a2.5 2.5 0 0 0 2.5 2.5z"/>',
+  Flood: '<path d="M2 6c.6.5 1.2 1 2.5 1C7 7 7 5 9.5 5c2.6 0 2.4 2 5 2 2.5 0 2.5-2 5-2 1.3 0 1.9.5 2.5 1"/><path d="M2 12c.6.5 1.2 1 2.5 1 2.5 0 2.5-2 5-2 2.6 0 2.4 2 5 2 2.5 0 2.5-2 5-2 1.3 0 1.9.5 2.5 1"/><path d="M2 18c.6.5 1.2 1 2.5 1 2.5 0 2.5-2 5-2 2.6 0 2.4 2 5 2 2.5 0 2.5-2 5-2 1.3 0 1.9.5 2.5 1"/>',
+  Hurricane: '<path d="M4 14.9A7 7 0 1 1 15.7 8h1.8a4.5 4.5 0 0 1 2.5 8.2"/><path d="M9.2 22l3-7"/><path d="M9 13l-3 7"/><path d="M17 13l-3 7"/>',
+  Earthquake: '<path d="M2 9h8.5l-1.5 4 2 3-1.5 5"/><path d="M22 12h-8.5l-1 3 1.5 3"/>',
+};
+const svg = d => `<svg viewBox="0 0 24 24">${d}</svg>`;
+const scenePick = document.getElementById('scenes');
+const CHEVRON = '<svg class="chev" viewBox="0 0 24 24"><path d="m6 9 6 6 6-6"/></svg>';
+function drawScenes(open = false) {
+  const rows = ['Hurricane', 'Wildfire', 'Flood', 'Earthquake'].filter(s => D.scenes[s]).map(s =>
+    `<li><button role="option" aria-selected="${s === sceneName}" data-scene="${s}">${svg(ICON[s])}${s}</button></li>`).join('');
+  scenePick.innerHTML = `<button class="dd-btn" aria-haspopup="listbox" aria-expanded="${open}" aria-label="Disaster: ${sceneName}" data-tip="${sceneName}">${svg(ICON[sceneName])}${CHEVRON}</button>` +
+    `<ul class="dd-list" role="listbox" aria-label="Disaster"${open ? '' : ' hidden'}>${rows}</ul>`;
+}
+document.addEventListener('click', e => { if (!e.composedPath().includes(scenePick) && !scenePick.querySelector('.dd-list').hidden) drawScenes(); });  // click outside closes the list (path, not target: the clicked button may already be redrawn)
+scenePick.addEventListener('keydown', e => { if (e.key === 'Escape') { drawScenes(); scenePick.querySelector('.dd-btn').focus(); } });
+drawScenes();
+
+function shapes(s, who) {
+  const body = s.buildings.map(b => {
+    const pts = b.rings.flat(), cx = pts.reduce((a, p) => a + p[0], 0) / pts.length, cy = pts.reduce((a, p) => a + p[1], 0) / pts.length;
+    const polys = b.rings.map(r => `<polygon points="${r.map(p => p.join(',')).join(' ')}"/>`).join('');
+    if (who === 'truth') return `<g class="${b.truth == null ? 'kn' : 'k' + b.truth}">${polys}</g>`;
+    const p = b[who];
+    if (!p || b.truth == null) return `<g class="kn ok">${polys}</g>`;
+    const bad = p[0] !== b.truth;
+    // fl: flagged for review, the model's least-confident 20% (test-wide threshold)
+    return `<g class="k${p[0]} ${bad ? 'bad' : 'ok'}${p[2] ? ' fl' : ''}">${polys}` + (bad && p[2] ? ['ring-edge', ''].map(c => `<circle class="ring ${c}" cx="${cx}" cy="${cy}" r="26" pathLength="12"/>`).join('') : '') + (bad ? `<text class="mk" x="${cx}" y="${cy}">✕</text>` : '') + `</g>`;
+  }).join('');
+  return body;
+}
+function panel(title, stat, body, extra = '') {
+  return `<figcaption><b>${title}</b><span class="stat">${stat}</span></figcaption>` +
+         `<div class="view"><div class="img pre"></div><div class="img post"></div><svg viewBox="0 0 1024 1024" preserveAspectRatio="none">${body}</svg></div>${extra}`;
+}
+function render() {
+  const s = D.scenes[sceneName], root = document.getElementById('scene');
+  root.style.setProperty('--pre', `url(${s.pre})`); root.style.setProperty('--post', `url(${s.post})`);
+  const labelled = s.buildings.filter(b => b.truth != null);
+  const damaged = labelled.filter(b => b.truth > 0).length;
+  document.getElementById('truth').innerHTML = panel('Ground truth', `<span class="divided"><span>${labelled.length} buildings</span><span>${damaged} damaged</span></span>`, shapes(s, 'truth'));
+  document.getElementById('models').innerHTML = M.map(m => {
+    const have = labelled.filter(b => b[m]), wrong = have.filter(b => b[m][0] !== b.truth);
+    const damaged = have.filter(b => b[m][0] > 0).length;
+    const caught = wrong.filter(b => b[m][2]).length;
+    const counts = [`<b>${damaged}</b> of ${have.length} predicted damaged`, `<b>${wrong.length}</b> of ${have.length} buildings misclassified`,
+                    `<b>${caught}</b> of ${wrong.length} flagged misclassifications`];  // one line under the panel per step
+    const count = '<div class="count">' + counts.map((t, k) => `<span class="cap c${k}">${t}</span>`).join('') + '</div>';
+    return `<figure class="model" style="--mc:${COLOR[m]}">${panel(D.models[m], '', shapes(s, m), count)}</figure>`;
+  }).join('');
+  setStep(step);
+}
+const STAGES = [
+  ['What each model predicts', 'All three models on the standard split: which rates damage best?'],                       // E1
+  ['What gets misclassified', 'Collapse to damaged vs undamaged: how much error is minor-vs-major confusion?'],         // E4
+  ['What gets flagged for review', "Set aside the least-confident 20%: how many misclassifications does that catch?"],              // E3
+];
+const TITLE_MS = 900;  // title fade; the subtitle fades for as long again, starting when the title is in
+document.getElementById('scene').style.setProperty('--title-ms', TITLE_MS + 'ms');
+function setStory(n, fade = false) {  // step title + subtitle; while playing they fade out, swap, then fade in
+  const story = document.querySelector('.story'), stage = document.getElementById('stage'), hint = document.getElementById('hint');
+  const [title, sub] = n === null ? ['', ''] : STAGES[n];
+  if (stage.textContent === title) return;
+  const show = () => {
+    story.classList.remove('out'); stage.textContent = title; hint.textContent = sub;
+    for (const el of [stage, hint]) { el.classList.remove('in'); if (fade) { el.offsetWidth; el.classList.add('in'); } }
+  };
+  // between steps: old text fades out while the fill slides; the new title starts once the slide has landed
+  if (fade && stage.textContent) { story.classList.add('out'); setTimeout(show, STEP_SLIDE_MS); } else show();
+}
+function setStep(n) {
+  step = n;
+  const root = document.getElementById('scene');
+  root.classList.remove('s-hidden', 's-predictions', 's-mistakes', 's-flags');
+  root.classList.add(n === null ? 's-hidden' : ['s-predictions', 's-mistakes', 's-flags'][n]);
+  setStory(n, !!run);
+  opts(stepsSeg).forEach((b, i) => b.setAttribute('aria-pressed', i === n));
+}
+/* lift result n (0 E1, 1 E4, 2 E3) in place; null puts every result back */
+function focus(n) {
+  const cards = document.querySelector('.cards');
+  if (n === null) { delete cards.dataset.focus; return; }
+  // the lifted panel reaches up so the space above the heading matches the space below the chart (rects / k undo any scale mid-flight)
+  for (const c of cards.querySelectorAll('.card:not(.ghost)')) {
+    const r = c.getBoundingClientRect(), k = r.height / c.offsetHeight;
+    const above = (c.querySelector('h2').getBoundingClientRect().top - r.top) / k, below = (r.bottom - c.querySelector('svg').getBoundingClientRect().bottom) / k;
+    // E1 is the top section: its panel also reaches past the container's top border, which would otherwise peek above it
+    c.style.setProperty('--panel-top', (c.dataset.i === '0' ? Math.min(above - below, -4) : above - below) + 'px');
+  }
+  cards.dataset.focus = n;
+}
+const stepsSeg = document.getElementById('steps'), viewSeg = document.getElementById('view');
+const opts = seg => [...seg.querySelectorAll(':scope > .seg-opts > button')];
+for (const seg of [stepsSeg, viewSeg]) {  // build the fill with its purple label copy
+  const fill = document.createElement('div'), copy = seg.querySelector('.seg-opts').cloneNode(true);
+  fill.className = 'seg-fill'; copy.setAttribute('aria-hidden', 'true');
+  copy.querySelectorAll('button').forEach(b => { b.tabIndex = -1; delete b.dataset.step; delete b.dataset.view; delete b.dataset.tip; });
+  fill.append(copy); seg.append(fill);
+}
+// clip the fill to span [left, right] px of the track (fill starts 1px in); radius = track radius - 1px padding
+function slide(seg, left, right, ms = 250, ease = 'ease') {
+  const fill = seg.querySelector('.seg-fill'), w = fill.offsetWidth;
+  fill.style.transition = ms ? `clip-path ${ms}ms ${ease}` : 'none';
+  fill.style.clipPath = `inset(0 ${w - (right - 1)}px 0 ${left - 1}px round calc(var(--ctl-h) / 2 - 3px))`;
+}
+const edge = (seg, i) => { const b = opts(seg)[i]; return [b.offsetLeft, b.offsetLeft + b.offsetWidth]; };
+let view = 'pre';
+function setView(v, ms = 250) {
+  view = v;
+  const [l, r] = edge(viewSeg, v === 'pre' ? 0 : 1); slide(viewSeg, l, r, ms);
+  opts(viewSeg).forEach(b => b.setAttribute('aria-pressed', b.dataset.view === v));
+  document.getElementById('scene').classList.toggle('pre', v === 'pre');
+}
+
+// play: one clock drives the outline sweep; each phase starts when the sweep reaches a letter of the step labels
+const playBtn = document.getElementById('play'), scene = document.getElementById('scene');
+let run = null;  // {t: ms played so far, last: frame time, keys: [[ms, px]], events: [[ms, fn]], playing}
+function setPlaying(on) {
+  playBtn.classList.toggle('playing', on);
+  const label = on ? 'pause' : run ? 'resume' : 'play';  // paused mid-animation reads "resume"
+  playBtn.setAttribute('aria-label', label[0].toUpperCase() + label.slice(1));
+  playBtn.querySelector('.lbl').textContent = label; playBtn.dataset.state = label;
+  scene.classList.toggle('paused', !on && !!run);
+}
+function sweep(px, ms = 0, ease = 'linear') {  // px measured from the ring's left edge (2px outside the track)
+  stepsSeg.style.transition = ms ? `--p ${ms}ms ${ease}` : 'none';
+  stepsSeg.style.setProperty('--p', px + 'px');
+}
+const sweepEnd = k => edge(stepsSeg, k)[1] + 2;
+const STEP_SLIDE_MS = 900;
+document.getElementById('scene').style.setProperty('--step-ms', STEP_SLIDE_MS + 'ms');
+function showStep(k, ms = STEP_SLIDE_MS, lift = true) {  // while playing, the timeline lifts the result with the subtitle
+  setStep(k); if (lift) focus(k); scene.classList.remove('s-restore');
+  if (k === null) slide(stepsSeg, 1, 1, ms); else { const [l, r] = edge(stepsSeg, k); slide(stepsSeg, l, r, ms); }
+}
+function fadeInFill(k, ms) {  // first step: the fill fades in on its label instead of sliding in
+  const fill = stepsSeg.querySelector('.seg-fill'), [l, r] = edge(stepsSeg, k);
+  fill.style.opacity = 0; slide(stepsSeg, l, r, 0); fill.offsetWidth;
+  fill.style.transition = `opacity ${ms}ms ease`; fill.style.opacity = 1;
+}
+const TEXT_AT_MS = 250;  // matches --text-at: ground truth's 700ms slide has cleared the step text by then
+const TOGGLE_MS = 400;  // faster than the steps slide; the image crossfade uses it too
+scene.style.setProperty('--toggle-ms', TOGGLE_MS + 'ms');
+function textSpan(k) {  // [first letter, last letter] of step label k, in ring px
+  const range = document.createRange(); range.selectNodeContents(opts(stepsSeg)[k]);
+  const r = range.getBoundingClientRect(), o = stepsSeg.getBoundingClientRect().left - 2;
+  return [r.left - o, r.right - o];
+}
+// one schedule per step (ms): text in, a pause to pose the question, 4 waves, 3 captions, then the same hold before every change
+const Q_MS = 1200, WAVE_MS = 1200, GAP_MS = 800, HOLD_MS = 2500, RESTORE_MS = 2000;
+const WAVES_MS = 3 * GAP_MS + WAVE_MS, CAPS_MS = TITLE_MS + TITLE_MS;  // last caption: starts a full fade after the first, fades for one
+for (const [k, v] of Object.entries({'--q-ms': Q_MS, '--wave-ms': WAVE_MS, '--gap-ms': GAP_MS, '--restore-ms': RESTORE_MS})) scene.style.setProperty(k, v + 'ms');
+function timeline() {
+  const [p0, p1] = textSpan(0), [m0, m1] = textSpan(1), [r0, r1] = textSpan(2), end = stepsSeg.offsetWidth + 4;
+  const w0 = TEXT_AT_MS + 2 * TITLE_MS + Q_MS;                      // predictions: its text starts as ground truth clears it
+  const s1 = w0 + WAVES_MS + CAPS_MS + HOLD_MS, w1 = s1 + STEP_SLIDE_MS + 2 * TITLE_MS + Q_MS;  // = --w0 in the CSS
+  const s2 = w1 + WAVES_MS + CAPS_MS + HOLD_MS, w2 = s2 + STEP_SLIDE_MS + 2 * TITLE_MS + Q_MS;
+  const rest = w2 + WAVES_MS + CAPS_MS + HOLD_MS;
+  return {  // the ring crosses each step's label during its waves
+    keys: [[0, 0], [w0, p0], [w0 + WAVES_MS, p1], [w1, m0], [w1 + WAVES_MS, m1], [w2, r0], [w2 + WAVES_MS, r1], [rest + RESTORE_MS, end]],
+    events: [
+      [0, () => { scene.classList.add('xfade'); setView('post', TOGGLE_MS); fadeInFill(0, TOGGLE_MS); }],  // toggle, fill and image crossfade together
+      [TEXT_AT_MS, () => setStory(0, true)],                                                  // step text once the sliding ground truth no longer covers it
+      [TEXT_AT_MS + TITLE_MS, () => focus(0)],                                                // each result lifts with its subtitle, after the title
+      [s1 + STEP_SLIDE_MS + TITLE_MS, () => focus(1)],
+      [s2 + STEP_SLIDE_MS + TITLE_MS, () => focus(2)],
+      [w0, () => { scene.classList.remove('xfade'); setStep(0); }],                           // prediction waves
+      [s1, () => showStep(1, STEP_SLIDE_MS, false)],                                                          // dim correct, ✕ waves
+      [s2, () => showStep(2, STEP_SLIDE_MS, false)],                                                          // flagged ✕ waves on the flagged ones
+      [rest, () => scene.classList.add('s-restore')],                                         // everything fades back in
+    ].sort((a, b) => a[0] - b[0]),  // frame() fires them in order
+  };
+}
+function at(keys, t) {  // piecewise-linear sweep position at time t
+  for (let i = 1; i < keys.length; i++)
+    if (t <= keys[i][0]) { const [t0, x0] = keys[i - 1], [t1, x1] = keys[i]; return x0 + (x1 - x0) * (t - t0) / (t1 - t0); }
+  return keys[keys.length - 1][1];
+}
+function frame(now) {
+  if (!run || !run.playing) return;
+  run.t += now - run.last; run.last = now;
+  sweep(at(run.keys, run.t));
+  while (run.events.length && run.events[0][0] <= run.t) run.events.shift()[1]();
+  if (run.t >= run.keys[run.keys.length - 1][0]) { finish(); focus(null); return; }
+  requestAnimationFrame(frame);
+}
+function finish() { run = null; scene.classList.remove('anim', 'paused', 'xfade'); stepsSeg.classList.remove('running'); setPlaying(false); }
+function stop() { if (run) finish(); }
+function togglePlay() {
+  if (run && run.playing) { run.playing = false; setPlaying(false); return; }  // pause: clock and waves hold
+  if (!run) {  // start from the plain "before" image
+    scene.classList.remove('xfade', 's-restore'); scene.classList.add('anim'); stepsSeg.classList.add('running');
+    setView('pre', 0); showStep(null, 0); sweep(0); scene.classList.remove('rest');  // ground truth slides to its place
+    run = {t: 0, ...timeline()};
+  }
+  run.playing = true; run.last = performance.now(); setPlaying(true);
+  requestAnimationFrame(frame);
+}
+// space plays / pauses from anywhere (for screen recordings without the mouse). The focused button is blurred so it doesn't also get clicked on keyup.
+document.addEventListener('keydown', e => {
+  if (e.code !== 'Space' || location.hash === '#analysis' || e.repeat || e.target.closest?.('input, textarea, select, [contenteditable]')) return;
+  e.preventDefault(); document.activeElement.blur(); togglePlay();
+});
+document.getElementById('toolbar').addEventListener('click', e => {
+  const t = e.target.closest('button'); if (!t) return;
+  if (t.id === 'play') togglePlay();
+  else if (t.classList.contains('dd-btn')) drawScenes(t.getAttribute('aria-expanded') !== 'true');
+  else if (t.dataset.step) { stop(); scene.classList.remove('rest'); showStep(+t.dataset.step); sweep(sweepEnd(step), 300, 'ease'); }
+  else if (t.dataset.scene) { sceneName = t.dataset.scene; drawScenes(); render(); }  // a playing animation carries on in the new scene
+  else if (t.dataset.view) { scene.classList.remove('xfade'); setView(t.dataset.view); }
+});
+function layoutSegs() {
+  if (!run) {
+    if (step === null) { slide(stepsSeg, 1, 1, 0); sweep(0); }
+    else { const [l, r] = edge(stepsSeg, step); slide(stepsSeg, l, r, 0); sweep(sweepEnd(step)); }
+  }
+  setView(view, 0);
+}
+// equal space above the truth title and above the model titles, so the animation card ends level with the results card
+// the two cards are equal height; whichever has less content gets the difference as extra gaps:
+// the animation's two row gaps (--pad) or the two gaps between result sections (--rgap)
+function alignBottoms() {
+  const cards = document.querySelector('.cards');
+  scene.style.setProperty('--pad', '0px'); cards.style.setProperty('--rgap', '0px');
+  const a = scene.getBoundingClientRect(), c = cards.querySelector('.card[data-i="2"]').getBoundingClientRect();
+  const beside = cards.getBoundingClientRect().top < a.bottom;  // cards wrap below the scene on narrow windows: nothing to align
+  const diff = beside ? c.bottom - (a.bottom + 16) : 0;  // 16: the animation card's bottom padding (the last section has the same)
+  scene.style.setProperty('--pad', Math.max(0, diff / 2) + 'px');
+  cards.style.setProperty('--rgap', Math.max(0, -diff / 2) + 'px');
+}
+function layoutStory() {
+  const story = document.querySelector('.story'), stage = document.getElementById('stage'), hint = document.getElementById('hint');
+  const keep = [stage.textContent, hint.textContent];
+  story.style.setProperty('--story-h', 'auto');
+  story.style.setProperty('--story-h', Math.max(...STAGES.map(([t, h]) => { stage.textContent = t; hint.textContent = h; return story.offsetHeight; })) + 'px');
+  [stage.textContent, hint.textContent] = keep;
+}
+document.fonts.ready.then(() => { layoutSegs(); layoutStory(); alignBottoms(); });
+addEventListener('resize', () => { layoutSegs(); layoutStory(); alignBottoms(); });
+const style = document.createElement('style');
+style.textContent = '.img.pre { background-image: var(--pre); } .img.post { background-image: var(--post); }';
+document.head.appendChild(style);
+render();
+layoutSegs();
+
+function centerChart(id, markup) {
+  const svg = document.getElementById(id);
+  svg.innerHTML = `<g>${markup}</g>`;
+  const g = svg.firstElementChild, b = g.getBBox();
+  g.setAttribute('transform', `translate(${(svg.viewBox.baseVal.width - b.width) / 2 - b.x} 0)`);
+}
+document.fonts.ready.then(() => ['e1', 'e4', 'e3'].forEach(id => {  // re-centre once the web font has set the label widths
+  const svg = document.getElementById(id), g = svg.firstElementChild; g.removeAttribute('transform'); centerChart(id, g.innerHTML);
+  const card = svg.closest('.card'), ghost = card.cloneNode(true);  // the blurred stand-in left behind when this section is lifted
+  ghost.classList.add('ghost'); ghost.setAttribute('aria-hidden', 'true'); ghost.querySelectorAll('[id]').forEach(e => e.removeAttribute('id'));
+  card.parentNode.append(ghost);
+}));
+
+/* ---------- E1: macro-F1 with 95% CIs ---------- */
+(() => {
+  const x = v => 175 + v * 475, rows = [...M, 'baseline'], name = {...CHART_NAME, baseline: '"no damage"'};
+  let out = `<g class="axis">${[0, .25, .5, .75, 1].map(v => `<line x1="${x(v)}" x2="${x(v)}" y1="4" y2="128" stroke="var(--line)"/><text x="${x(v)}" y="146" text-anchor="middle">${v.toFixed(2)}</text>`).join('')}</g>`;
+  out += `<g class="axis">${rows.map((m, i) => `<line x1="${x(0)}" x2="${x(1)}" y1="${18 + i * 31}" y2="${18 + i * 31}" stroke="var(--line)"/>`).join('')}</g>`;
+  rows.forEach((m, i) => {
+    const r = D.e1[m], y = 18 + i * 31, col = m === 'baseline' ? 'oklch(0 0 0 / 0.3)' : COLOR[m];
+    out += `<text class="lbl" x="165" y="${y + 5}" text-anchor="end">${name[m]}</text>` +
+           `<rect x="${x(0)}" y="${y - 9}" width="${x(r.point) - x(0)}" height="18" rx="3" fill="${col}" opacity="${m === 'baseline' ? .5 : .85}"/>` +
+           // 95% CI error bar with end caps, drawn after (on top of) the bar
+           `<path d="M${x(r.lo)} ${y}H${x(r.hi)}M${x(r.lo)} ${y - 5}v10M${x(r.hi)} ${y - 5}v10" stroke="var(--text)" stroke-width="1.5" fill="none"/>` +
+           `<text class="val" x="${x(r.hi) + 8}" y="${y + 5}">${r.point.toFixed(3)}</text>`;
+  });
+  out += `<text class="axis-title" x="${x(.5)}" y="166" text-anchor="middle">Macro-F1 score (95% CI)</text>`;
+  centerChart('e1', out);
+})();
+
+/* ---------- E3: accuracy vs share sent to review ---------- */
+(() => {
+  const X = f => 75 + f / .5 * 575, Y = a => 172 - (a - .6) / .4 * 160;
+  let out = `<g class="axis">` + [.6, .7, .8, .9, 1].map(a => `<line x1="75" x2="650" y1="${Y(a)}" y2="${Y(a)}" stroke="var(--line)"/><text x="67" y="${Y(a) + 4}" text-anchor="end">${Math.round(a * 100)}</text>`).join('') +
+    [0, .1, .2, .3, .4, .5].map(f => `<line x1="${X(f)}" x2="${X(f)}" y1="12" y2="172" stroke="var(--line)"/><text x="${X(f)}" y="192" text-anchor="middle">${Math.round(f * 100)}</text>`).join('') + `</g>` +
+    `<line x1="${X(D.review)}" x2="${X(D.review)}" y1="12" y2="172" stroke="var(--accent-purple)" stroke-dasharray="4 4"/>`;
+  // 95% scene-bootstrap bands first, so every line draws on top of every band
+  M.forEach(m => {
+    const band = D.e3_band[m].filter(p => p[0] <= .5 + 1e-9);
+    out += `<polygon fill="${COLOR[m]}" opacity=".32" points="${[...band.map(p => `${X(p[0])},${Y(p[2])}`), ...band.reverse().map(p => `${X(p[0])},${Y(p[1])}`)].join(' ')}"/>`;
+  });
+  M.forEach(m => {
+    const pts = D.e3[m].filter(p => p[0] <= .5 + 1e-9);
+    out += `<polyline fill="none" stroke="${COLOR[m]}" stroke-width="3"${m === 'cnn' ? ' stroke-dasharray="8 5"' : ''} points="${pts.map(p => `${X(p[0])},${Y(p[1])}`).join(' ')}"/>`;
+    const last = pts[pts.length - 1], ly = m === 'vlm' ? Y(last[1]) - 10 : Y(.86) + (m === 'dinov2' ? 0 : 16);  // DINOv2's line sits above CNN's, so its label goes on top
+    out += `<text class="val" x="650" y="${ly}" text-anchor="end" style="fill:${COLOR[m]}">${CHART_NAME[m]}</text>`;
+  });
+  out += `<text class="axis-title" x="${X(.25)}" y="214" text-anchor="middle">Rejection rate (%)</text>` +
+         `<text class="axis-title" transform="translate(12 92) rotate(-90)" text-anchor="middle">Selective accuracy (%, 95% CI)</text>`;
+  centerChart('e3', out);
+})();
+
+/* ---------- E4: error composition ---------- */
+(() => {
+  const W = 400, x0 = 150;  // 0–40% axis
+  const X = v => x0 + v / .4 * W;
+  let out = `<g class="axis">${[0, .1, .2, .3, .4].map(v => `<line x1="${X(v)}" x2="${X(v)}" y1="4" y2="108" stroke="var(--line)"/><text x="${X(v)}" y="126" text-anchor="middle">${Math.round(v * 100)}</text>`).join('')}</g>`;
+  out += `<g class="axis">${M.map((m, i) => `<line x1="${X(0)}" x2="${X(.4)}" y1="${24 + i * 36}" y2="${24 + i * 36}" stroke="var(--line)"/>`).join('')}</g>`;
+  M.forEach((m, i) => {
+    const e = D.e4[m], y = 14 + i * 36, n = e.n;
+    const parts = [[e.errors_boundary, 'var(--e4-boundary)', 'damaged vs. not', e.ci.boundary], [e.errors_minor_major, 'var(--e4-minor-major)', 'minor ↔ major', e.ci.minor_major],
+                   [e.errors_severity - e.errors_minor_major, 'var(--e4-other)', 'other', e.ci.other]];
+    let cx = x0;
+    out += `<text class="lbl" x="${x0 - 10}" y="${y + 13}" text-anchor="end">${CHART_NAME[m]}</text>`;
+    // each segment's own 95% CI is in its hover title; the error bar is the total's
+    parts.forEach(([v, c, name, ci]) => { const w = v / n / .4 * W; out += `<rect x="${cx}" y="${y}" width="${w}" height="20" fill="${c}"><title>${name}: ${pct1(v / n)} (95% CI ${pct1(ci.lo)}–${pct1(ci.hi)})</title></rect>`; cx += w; });
+    const t = e.ci.total;
+    out += `<path d="M${X(t.lo)} ${y + 10}H${X(t.hi)}M${X(t.lo)} ${y + 5}v10M${X(t.hi)} ${y + 5}v10" stroke="var(--text)" stroke-width="1.5" fill="none"/>` +
+           `<text class="val" x="${X(t.hi) + 8}" y="${y + 15}">${pct1(e.errors_4 / n)}</text>`;
+  });
+  out += `<g class="lbl"><rect x="${x0}" y="156" width="10" height="10" fill="var(--e4-boundary)"/><text x="${x0 + 14}" y="165">damaged vs. not</text>` +
+         `<rect x="${x0 + 140}" y="156" width="10" height="10" fill="var(--e4-minor-major)"/><text x="${x0 + 154}" y="165">minor ↔ major</text>` +
+         `<rect x="${x0 + 270}" y="156" width="10" height="10" fill="var(--e4-other)"/><text x="${x0 + 284}" y="165">other</text></g>`;
+  out += `<text class="axis-title" x="${x0 + W / 2}" y="146" text-anchor="middle">Misclassified buildings (%, 95% CI, n = ${D.e4.cnn.n.toLocaleString('en-US')})</text>`;
+  centerChart('e4', out);
+})();
+
+/* ---------- Analysis tab: E1–E4, from the saved results (D.saved) and the E2 bootstrap (D.e2) ---------- */
+(() => {
+  const S = D.saved, f2 = v => v.toFixed(2), f3 = v => v.toFixed(3), n = v => v.toLocaleString('en-US'), cap = s => s[0].toUpperCase() + s.slice(1);
+  const sgn = (v, d = 3) => (v < 0 ? '−' : '+') + Math.abs(v).toFixed(d), pc = v => Math.round(v * 100);
+  const CLASSES = ['no_damage', 'minor', 'major', 'destroyed'], LEVELS = ['No damage', 'Minor', 'Major', 'Destroyed'], TWO = ['cnn', 'dinov2'];
+  const grey = 'oklch(0 0 0 / .45)', solid = c => `fill="${c}" opacity=".85"`, hollow = c => `fill="oklch(1 0 0)" stroke="${c}" stroke-width="2"`;
+  const H = 300;  // plot height; every chart is a 560 × 372 viewBox
+  // legend under the plot; each item is [name, swatch(x)]
+  const box = look => lx => `<rect x="${lx}" y="${H + 52}" width="10" height="10" ${look}/>`;
+  const stroke = (c, dash) => lx => `<line x1="${lx - 2}" x2="${lx + 12}" y1="${H + 57}" y2="${H + 57}" stroke="${c}" stroke-width="3"${dash ? ` stroke-dasharray="${dash}"` : ''}/>`;
+  function legend(items, cx) {  // centred on cx
+    const w = ([name]) => 18 + name.length * 7.6;  // shortcut: label width estimated from its length; measure the text if a legend clips
+    let lx = cx - (items.reduce((s, it) => s + w(it) + 22, 0) - 22) / 2, out = '<g class="lbl">';
+    for (const it of items) { out += it[1](lx) + `<text x="${lx + 18}" y="${H + 61}">${it[0]}</text>`; lx += w(it) + 22; }
+    return out + '</g>';
+  }
+
+  /* horizontal bars. groups: [[label, items]]; item: {v, lo, hi, look, tip, text} or {stack: [[v, look, tip]], text}.
+     dot: a dot instead of a bar (paired differences around zero); L: left edge of the plot, for long labels */
+  function hbar(groups, {x0 = 0, x1 = 1, ticks = [0, .25, .5, .75, 1], tick = f2, val = f2, dot = false, title, legend: keys = [], L = 165}) {
+    const x = v => L + (v - x0) / (x1 - x0) * (495 - L), slot = H / groups.length, base = Math.max(x0, 0);
+    let out = `<g class="axis">${ticks.map(v => `<line x1="${x(v)}" x2="${x(v)}" y1="4" y2="${H}" stroke="${v === 0 && x0 < 0 ? 'var(--dim)' : 'var(--line)'}"/><text x="${x(v)}" y="${H + 18}" text-anchor="middle">${tick(v)}</text>`).join('')}</g>`;
+    groups.forEach(([label, items], i) => {
+      const mid = slot * (i + .5) + 2;
+      out += `<text class="lbl" x="${L - 10}" y="${mid + 5}" text-anchor="end">${label}</text>`;
+      items.forEach((it, j) => {
+        const y = mid + (j - (items.length - 1) / 2) * 20;
+        const ci = it.lo == null ? '' : `<path d="M${x(it.lo)} ${y}H${x(it.hi)}M${x(it.lo)} ${y - 5}v10M${x(it.hi)} ${y - 5}v10" stroke="var(--text)" stroke-width="1.5" fill="none"/>`;
+        let mark, end = it.v;
+        if (it.stack) {
+          let c = base;
+          mark = it.stack.map(([v, look, tip]) => { const r = `<rect x="${x(c)}" y="${y - 8}" width="${x(c + v) - x(c)}" height="16" ${look}><title>${tip}</title></rect>`; c += v; return r; }).join('');
+          end = c;
+        } else if (dot) mark = `${ci}<circle cx="${x(it.v)}" cy="${y}" r="5.5" ${it.look}/>`;
+        else mark = `<rect x="${x(Math.min(base, it.v))}" y="${y - 8}" width="${Math.abs(x(it.v) - x(base))}" height="16" rx="3" ${it.look}/>${ci}`;
+        out += `<g>${it.tip ? `<title>${it.tip}</title>` : ''}${mark}<text class="val" x="${x(Math.max(end, it.hi ?? end)) + 8}" y="${y + 5}">${it.text ?? val(it.v)}</text></g>`;
+      });
+    });
+    return out + `<text class="axis-title" x="${x((x0 + x1) / 2)}" y="${H + 38}" text-anchor="middle">${title}</text>` + legend(keys, x((x0 + x1) / 2));
+  }
+
+  /* share of errors caught (y) against share sent to review (x), both 0–100%; series: [{name, color, dash, pts}] */
+  function lines(series, title) {
+    const X = f => 60 + f * 470, Y = a => H - a * (H - 12), t = [0, .2, .4, .6, .8, 1];
+    let out = `<g class="axis">` +
+      t.map(a => `<line x1="${X(0)}" x2="${X(1)}" y1="${Y(a)}" y2="${Y(a)}" stroke="var(--line)"/><text x="${X(0) - 8}" y="${Y(a) + 4}" text-anchor="end">${pc(a)}</text>`).join('') +
+      t.map(f => `<line x1="${X(f)}" x2="${X(f)}" y1="${Y(1)}" y2="${H}" stroke="var(--line)"/><text x="${X(f)}" y="${H + 18}" text-anchor="middle">${pc(f)}</text>`).join('') + `</g>` +
+      `<line x1="${X(D.review)}" x2="${X(D.review)}" y1="${Y(1)}" y2="${H}" stroke="var(--accent-purple)" stroke-dasharray="4 4"/>` +
+      `<line x1="${X(0)}" y1="${Y(0)}" x2="${X(1)}" y2="${Y(1)}" stroke="${grey}" stroke-width="1.5" stroke-dasharray="2 4"/>`;  // a random order catches errors in proportion to what it reviews
+    for (const s of series) out += `<polyline fill="none" stroke="${s.color}" stroke-width="3"${s.dash ? ` stroke-dasharray="${s.dash}"` : ''} points="${s.pts.map(([f, a]) => `${X(f)},${Y(a)}`).join(' ')}"><title>${s.name}</title></polyline>`;
+    return out + `<text class="axis-title" x="${X(.5)}" y="${H + 38}" text-anchor="middle">Rejection rate (%)</text>` +
+      `<text class="axis-title" transform="translate(14 ${Y(.5)}) rotate(-90)" text-anchor="middle">${title}</text>` +
+      legend([...series.map(s => [s.name, stroke(s.color, s.dash)]), ['random order', stroke(grey, '2 4')]], X(.5));
+  }
+
+  /* ---- E1 ---- */
+  const cls = Object.fromEntries(S.e1_classes.map(r => [r.score, r])), a = S.e1_agreement;
+  const lead = S.e1_hazards.reduce((b, r) => r.lo > b.lo ? r : b);  // the type whose paired CI sits furthest above zero
+  const E1 = [{
+    title: 'No damage level separates CNN and DINOv2',
+    sub: 'Paired difference, DINOv2 − CNN: every 95% CI includes zero',
+    svg: hbar([...CLASSES.map((k, i) => [LEVELS[i], `f1_${k}`]), ['All classes (macro)', 'macro_f1']].map(([label, key]) => {
+      const r = cls[key];
+      return [label, [{v: r.diff, lo: r.lo, hi: r.hi, look: 'fill="var(--accent-purple)"', text: sgn(r.diff),
+                       tip: `${label}: CNN ${f3(r.cnn)}, DINOv2 ${f3(r.dinov2)}; difference ${sgn(r.diff)} (95% CI ${sgn(r.lo)} to ${sgn(r.hi)})`}]];
+    }), {x0: -.04, x1: .04, ticks: [-.04, -.02, 0, .02, .04], tick: v => v ? sgn(v, 2) : '0', dot: true, title: 'F1 difference, DINOv2 − CNN (95% CI)'}),
+    note: `Right of zero favours DINOv2. Same ${n(a.n)} test buildings, paired scene bootstrap.`,
+  }, {
+    title: 'The disaster type moves macro-F1 more than the model does',
+    sub: `DINOv2's clearest lead: ${lead.peril}, ${sgn(lead.diff)} (95% CI ${f3(lead.lo)}–${f3(lead.hi)})`,
+    svg: hbar(S.e1_hazards.map(r => [`${cap(r.peril)} (${n(r.n)})`, TWO.map(m => ({v: r[m], look: solid(COLOR[m]),
+      tip: `${CHART_NAME[m]}, ${r.peril}: ${f3(r[m])}. DINOv2 − CNN: ${sgn(r.diff)} (95% CI ${sgn(r.lo)} to ${sgn(r.hi)})`}))]),
+      {title: 'Macro-F1 score', legend: TWO.map(m => [CHART_NAME[m], box(solid(COLOR[m]))])}),
+    note: 'Test buildings in parentheses. Hover a bar for the paired difference; the six intervals are not corrected for multiple comparisons.',
+  }, {
+    title: 'CNN and DINOv2 mostly get the same buildings wrong',
+    sub: `${n(a.both_wrong)} buildings are wrong for both: ${pct(a.both_wrong / a.errors_cnn)} of the CNN's errors, ${pct(a.both_wrong / a.errors_dinov2)} of DINOv2's`,
+    svg: hbar([['cnn', a.only_cnn_wrong, a.errors_cnn], ['dinov2', a.only_dinov2_wrong, a.errors_dinov2]].map(([m, own, all]) => [CHART_NAME[m], [{v: all, text: n(all),
+      stack: [[a.both_wrong, solid(grey), `wrong for both: ${n(a.both_wrong)}`], [own, solid(COLOR[m]), `${CHART_NAME[m]} only: ${n(own)}`]]}]]),
+      {x1: 8000, ticks: [0, 2000, 4000, 6000, 8000], tick: n, title: 'Misclassified test buildings',
+       legend: [['wrong for both', box(solid(grey))], ...TWO.map(m => [`${CHART_NAME[m]} only`, box(solid(COLOR[m]))])]}),
+    note: `On ${pct(a.both_wrong_same_class / a.both_wrong)} of the shared errors both predict the same wrong level. Taking whichever model is right would reach ${pct1(a.oracle_accuracy)} accuracy.`,
+  }];
+
+  /* ---- E2: trained with vs. without a disaster type, scored on the same buildings of that type ---- */
+  const RUNS = {standard: 'trained on all types', heldout: 'type left out of training'};
+  const look = (c, run) => run === 'standard' ? solid(c) : hollow(c);  // colour = model; solid = trained on every type, outlined = this type left out
+  const runs = (label, key, results) => [label, results.flatMap(([m, r]) => Object.keys(RUNS).map(run => {
+    const v = r[run][key], c = r.change[key];
+    return {v: v.point, lo: v.lo, hi: v.hi, look: look(COLOR[m], run),
+            tip: `${CHART_NAME[m]}, ${label}, ${RUNS[run]}: ${f2(v.point)} (95% CI ${f2(v.lo)}–${f2(v.hi)}). Change when left out: ${f2(c.point)} (${f2(c.lo)} to ${f2(c.hi)})`};
+  }))];
+  const dino = D.e2.dinov2, cnnW = D.e2.cnn.wildfire, dinoW = dino.wildfire, h = dino.hurricane.change.macro_f1, q = dino.earthquake;
+  const g = S.e2_gap, w = S.e2_wildfire, gap = m => `${f2(g[m].f1_gap)} (95% CI ${f2(g[m].lo)}–${f2(g[m].hi)})`;
+  const E2 = [{
+    title: 'DINOv2 does worse on every disaster type it never saw',
+    sub: `Largest drop: hurricane, by ${f2(-h.point)} (95% CI ${f2(-h.hi)}–${f2(-h.lo)})`,
+    svg: hbar(Object.entries(dino).map(([p, r]) => runs(`${cap(p)} (${n(r.n)})`, 'macro_f1', [['dinov2', r]])),
+      {title: 'Macro-F1 score (95% CI)', legend: Object.keys(RUNS).map(run => [RUNS[run], box(look(COLOR.dinov2, run))])}),
+    note: `Test buildings in parentheses. Earthquake's small drop hides many false alarms: accuracy fell from ${pct(q.standard.accuracy.point)} to ${pct(q.heldout.accuracy.point)}, but only ${q.support[1] + q.support[2] + q.support[3]} of its buildings are damaged.`,
+  }, {
+    title: 'On unseen wildfire, DINOv2 is better at spotting destroyed buildings',
+    sub: `F1 on destroyed buildings falls by ${f2(-dinoW.change.f1_destroyed.point)} for DINOv2 and ${f2(-cnnW.change.f1_destroyed.point)} for the CNN`,
+    svg: hbar([['Destroyed', 'f1_destroyed'], ['No damage', 'f1_no_damage'], ['All classes (macro)', 'macro_f1']].map(([l, k]) => runs(l, k, [['cnn', cnnW], ['dinov2', dinoW]])),
+      {title: `F1 score (95% CI, n = ${n(cnnW.n)})`,
+       legend: [...TWO.map(m => [CHART_NAME[m], box(solid(COLOR[m]))]), ['all types', box(solid(grey))], ['wildfire left out', box(hollow(grey))]]}),
+    note: `Overall accuracy without wildfire: CNN ${pct(cnnW.heldout.accuracy.point)}, DINOv2 ${pct(dinoW.heldout.accuracy.point)}. Minor (${cnnW.support[1]}) and major (${cnnW.support[2]}) damage are too rare here to show alone, but they count in macro-F1.`,
+  }, {
+    title: 'Left out of training, wildfire scores far below the types the model saw',
+    sub: `Gap in macro-F1: CNN ${gap('cnn')}, DINOv2 ${gap('dinov2')}`,
+    svg: hbar(TWO.map(m => [CHART_NAME[m], [['in_domain', solid, 'other types'], ['heldout_all', hollow, 'wildfire']].map(([k, st, where]) => ({v: w[m][k].macro_f1, look: st(COLOR[m]),
+      tip: `${CHART_NAME[m]} trained without wildfire, on ${where} (${n(w[m][k].n)} buildings): ${f2(w[m][k].macro_f1)}`}))]),
+      {title: 'Macro-F1 score, models trained without wildfire',
+       legend: [[`other types' test buildings (${n(w.cnn.in_domain.n)})`, box(solid(grey))], [`all wildfire (${n(w.cnn.heldout_all.n)})`, box(hollow(grey))]]}),
+    note: `Not a controlled comparison: wildfire is mostly undamaged or destroyed buildings, a class mix with lower macro-F1 (the charts to the left compare the same buildings). The CNN's gap is ${gap('cnn_minus_dinov2')} larger.`,
+  }];
+
+  /* ---- E3 ---- */
+  const atReview = k => S.e3[k].find(r => Math.abs(r.review_frac - D.review) < 1e-9), curve = k => S.e3[k].map(r => [r.review_frac, r.errors_caught]);
+  const ratios = TWO.flatMap(m => ['minor', 'major'].map(k => atReview(m)[`flagged_${k}`] / atReview(m).flagged_no_damage));
+  const vlmShares = CLASSES.map(k => atReview('vlm')[`flagged_${k}`]), std = S.e3_aurc.cnn_wildfire_standard, ho = S.e3_aurc.cnn_wildfire_heldout;
+  const E3 = [{
+    title: 'Confidence catches most errors of the trained models',
+    sub: `At ${pct(D.review)} review: CNN ${pct(atReview('cnn').errors_caught)}, DINOv2 ${pct(atReview('dinov2').errors_caught)} of errors; the VLM's ${pct(atReview('vlm').errors_caught)} is no better than random`,
+    svg: lines(M.map(m => ({name: CHART_NAME[m], color: COLOR[m], dash: m === 'cnn' ? '8 5' : '', pts: curve(m)})), 'Errors caught (%)'),
+    note: `Area under the risk–coverage curve (lower is better): ${M.map(m => `${CHART_NAME[m]} ${f3(S.e3_aurc[m].aurc)}`).join(', ')}.`,
+  }, {
+    title: 'Confidence still works on an unseen disaster type',
+    sub: `Trained without wildfire, the CNN still flags ${pct(atReview('cnn_wildfire_heldout').errors_caught)} of its wildfire errors at ${pct(D.review)} review`,
+    svg: lines([['cnn_wildfire_standard', RUNS.standard, ''], ['cnn_wildfire_heldout', 'wildfire left out', '8 5']].map(([k, name, dash]) => ({name, color: COLOR.cnn, dash, pts: curve(k)})), 'Errors caught (%)'),
+    note: `CNN on ${n(ho.n)} wildfire test buildings. Error rate: ${pct1(std.error_rate)} trained on all types, ${pct1(ho.error_rate)} with wildfire left out.`,
+  }, {
+    title: 'Minor and major damage are sent to review most often',
+    sub: `Share of each true damage level set aside at ${pct(D.review)} review`,
+    svg: hbar(CLASSES.map((k, i) => [LEVELS[i], M.map(m => ({v: atReview(m)[`flagged_${k}`], look: solid(COLOR[m]), text: pct(atReview(m)[`flagged_${k}`]),
+      tip: `${CHART_NAME[m]}: ${pct1(atReview(m)[`flagged_${k}`])} of ${LEVELS[i].toLowerCase()} buildings sent to review`}))]),
+      {x1: .6, ticks: [0, .2, .4, .6], tick: pc, title: 'Sent to review (%)', legend: M.map(m => [CHART_NAME[m], box(solid(COLOR[m]))])}),
+    note: `CNN and DINOv2 review minor and major ${Math.round(Math.min(...ratios))}–${Math.round(Math.max(...ratios))}× as often as undamaged buildings; the VLM reviews ${pct(Math.min(...vlmShares))}–${pct(Math.max(...vlmShares))} of every level.`,
+  }];
+
+  /* ---- E4 ---- */
+  const e4 = D.e4, C = D.confusion, rate = (m, k) => e4[m][k] / e4[m].n;
+  const PAIRS = [[0, 1], [1, 2], [0, 2], [0, 3], [1, 3], [2, 3]].map(([i, j]) => ({i, j, share: Object.fromEntries(TWO.map(m => [m, (C[m][i][j] + C[m][j][i]) / e4[m].errors_4]))}))
+    .sort((p, q) => q.share.cnn - p.share.cnn);
+  const missed = (m, k) => C[m][k][0] / C[m][k].reduce((s, v) => s + v, 0), minorMissed = TWO.map(m => missed(m, 1));
+  const E4 = [{
+    title: 'Collapsing to damaged vs. not removes under a third of errors',
+    sub: `CNN: ${pct1(rate('cnn', 'errors_4'))} misclassified with four levels, ${pct1(rate('cnn', 'errors_boundary'))} with two`,
+    svg: hbar(M.map(m => [CHART_NAME[m], [['errors_4', 'total', solid, 'four damage levels'], ['errors_boundary', 'boundary', hollow, 'damaged vs. not']].map(([k, c, st, name]) => {
+      const ci = e4[m].ci[c];
+      return {v: rate(m, k), lo: ci.lo, hi: ci.hi, look: st(COLOR[m]), text: pct1(rate(m, k)), tip: `${CHART_NAME[m]}, ${name}: ${pct1(rate(m, k))} (95% CI ${pct1(ci.lo)}–${pct1(ci.hi)})`};
+    })]), {x1: .4, ticks: [0, .1, .2, .3, .4], tick: pc, title: `Misclassified buildings (%, 95% CI, n = ${n(e4.cnn.n)})`,
+           legend: [['four damage levels', box(solid(grey))], ['damaged vs. not', box(hollow(grey))]]}),
+    note: `Share of errors removed by collapsing: ${M.map(m => `${CHART_NAME[m]} ${pct(e4[m].share_severity)}`).join(', ')}.`,
+  }, {
+    title: 'No damage ↔ minor is the most common confusion',
+    sub: 'Share of each model\'s errors, by the two damage levels confused',
+    svg: hbar(PAIRS.map(p => [`${LEVELS[p.i]} ↔ ${LEVELS[p.j].toLowerCase()}`, TWO.map(m => ({v: p.share[m], look: p.i ? hollow(COLOR[m]) : solid(COLOR[m]), text: pct(p.share[m]),
+      tip: `${CHART_NAME[m]}: ${pct1(p.share[m])} of errors are ${LEVELS[p.i].toLowerCase()} ↔ ${LEVELS[p.j].toLowerCase()}`}))]),
+      {x1: .5, ticks: [0, .1, .2, .3, .4, .5], tick: pc, title: 'Share of misclassifications (%)', L: 185,
+       legend: [...TWO.map(m => [CHART_NAME[m], box(solid(COLOR[m]))]), ['kept', box(solid(grey))], ['removed with two levels', box(hollow(grey))]]}),
+    note: 'Collapsing to damaged vs. not removes only the confusions among minor, major and destroyed (outlined).',
+  }, {
+    title: 'About 1 in 10 destroyed buildings is called undamaged',
+    sub: `Share of each damage level predicted “no damage”; minor most often (${pct(Math.min(...minorMissed))}–${pct(Math.max(...minorMissed))})`,
+    svg: hbar([1, 2, 3].map(k => [LEVELS[k], TWO.map(m => ({v: missed(m, k), look: solid(COLOR[m]), text: pct1(missed(m, k)),
+      tip: `${CHART_NAME[m]}: ${n(C[m][k][0])} of ${n(C[m][k].reduce((s, v) => s + v, 0))} ${LEVELS[k].toLowerCase()} buildings predicted no damage`}))]),
+      {x1: .3, ticks: [0, .1, .2, .3], tick: pc, title: 'Predicted “no damage” (%)', legend: TWO.map(m => [CHART_NAME[m], box(solid(COLOR[m]))])}),
+    note: `Missed damage vs. false alarms: CNN ${n(e4.cnn.missed_damage)} vs. ${n(e4.cnn.false_alarm)}, DINOv2 ${n(e4.dinov2.missed_damage)} vs. ${n(e4.dinov2.false_alarm)}.`,
+  }];
+
+  const SECTIONS = [['E1', 'Architecture', E1], ['E2', 'Unseen disaster type', E2], ['E3', 'Flag unsure buildings', E3], ['E4', 'Damaged or not', E4]];
+  const root = document.querySelector('.analysis');
+  root.innerHTML = SECTIONS.map(([e, name, charts]) => `<div class="sec"><h2>${e}<span>${name}</span></h2><div class="pair">` +
+    charts.map((c, i) => `<div class="chart"><h3>${c.title}</h3><p class="sub">${c.sub}</p><svg id="a-${e}-${i}" viewBox="0 0 560 372"></svg><p class="note">${c.note}</p></div>`).join('') +
+    `</div></div>`).join('');
+  const draw = () => SECTIONS.forEach(([e, , charts]) => charts.forEach((c, i) => centerChart(`a-${e}-${i}`, c.svg)));
+  draw(); document.fonts.ready.then(draw);  // re-centre once the web font has set the label widths
+})();
+
+/* ---------- tabs ---------- */
+function showTab() {
+  const analysis = location.hash === '#analysis';
+  if (analysis && run && run.playing) togglePlay();  // don't let the demo play on unseen
+  document.querySelector('.main').classList.toggle('off', analysis);
+  document.querySelector('.analysis').classList.toggle('off', !analysis);
+  document.querySelectorAll('.tabs a').forEach(a => a.toggleAttribute('aria-current', false));
+  document.querySelector(`.tabs a[href="#${analysis ? 'analysis' : 'overview'}"]`).setAttribute('aria-current', 'page');
+}
+addEventListener('hashchange', showTab);
+showTab();
+</script>
+</body>
+</html>

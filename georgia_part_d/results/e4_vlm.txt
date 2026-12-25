@@ -1,0 +1,30 @@
+                pred_no_damage  pred_minor  pred_major  pred_destroyed
+true_no_damage           34531          45          80            3315
+true_minor                5708           5          18             607
+true_major                4150           2          23             430
+true_destroyed            3970           2           7             244
+
+n                    53137
+accuracy_4           0.655
+macro_f1_4           0.217
+accuracy_2           0.675
+macro_f1_2           0.467
+f1_damaged           0.134
+errors_4             18334
+errors_boundary      17268
+errors_severity      1066
+errors_minor_major   20
+errors_no_minor      5753
+missed_damage        13828
+false_alarm          3440
+destroyed_as_no_damage 3970
+share_severity       0.058
+share_minor_major    0.001
+rate_total_lo        0.303
+rate_total_hi        0.392
+rate_boundary_lo     0.287
+rate_boundary_hi     0.368
+rate_minor_major_lo  0.000
+rate_minor_major_hi  0.001
+rate_other_lo        0.015
+rate_other_hi        0.025

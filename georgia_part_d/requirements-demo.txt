@@ -1,0 +1,9 @@
+# Demo environment (python3 -m venv georgia_part_d/.venv; .venv/bin/pip install -r georgia_part_d/requirements-demo.txt)
+gradio==6.32.0
+plotly==7.2.0
+pandas==3.1.1
+pyarrow==26.0.1
+numpy==2.5.5
+pillow==13.0.0
+huggingface_hub==2.5.0
+shapely==2.0.6
